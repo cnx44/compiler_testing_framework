@@ -1,6 +1,10 @@
 import gdb
 import os
 import re
+import sys
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from gdb_utils import redirect_inferior_output
 
 # Disable GDB output clutter
 gdb.execute("set pagination off")
@@ -44,7 +48,7 @@ def profile():
 
         # Route output to avoid cluttering stdout during execution
         out_file = os.environ.get("INFERIOR_OUT", ".inferior_out.txt")
-        gdb.execute(f"set args > {out_file}")
+        redirect_inferior_output(out_file)
         gdb.execute("start")
         gdb.execute("delete")
         if gdb.newest_frame().name() != target_func:

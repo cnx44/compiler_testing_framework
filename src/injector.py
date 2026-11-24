@@ -56,6 +56,11 @@ class BaseInjector(ABC):
                 f"{name}:{length}" for name, length in lengths.items()
             )
 
+        if target_function.variables:
+            common_kwargs["vars_to_check"] = ",".join(
+                variable.name for variable in target_function.variables
+            )
+
         if isinstance(injection, RegisterInjection):
             return [
                 RegisterInjector(
@@ -96,6 +101,7 @@ class BaseInjector(ABC):
         debugger: str | None = None,
         timeout_ms: int = DEFAULT_TIMEOUT_MS,
         var_lengths: str = "",
+        vars_to_check: str = "",
     ):
         self.env = env
         self.target_bin = Path(target_bin).resolve()
@@ -104,6 +110,7 @@ class BaseInjector(ABC):
         self.debugger = debugger
         self.timeout_ms = timeout_ms
         self.var_lengths = var_lengths
+        self.vars_to_check = vars_to_check
         self.base_dir = Path(__file__).parent.resolve() / "gdb_scripts"
         # Profiling is expensive, so setup() runs once per argument list and is
         # shared by the threads that run injections concurrently.
@@ -212,6 +219,8 @@ class BaseInjector(ABC):
         run_env["ENTRY_FUNC"] = self.target_func
         if self.var_lengths:
             run_env["VAR_LENGTHS"] = self.var_lengths
+        if self.vars_to_check:
+            run_env["VARS_TO_CHECK"] = self.vars_to_check
 
         try:
             # The timeout catches infinite loops caused by corrupted jumps.
@@ -310,8 +319,12 @@ class RegisterInjector(BaseInjector):
         debugger: str | None = None,
         timeout_ms: int = DEFAULT_TIMEOUT_MS,
         var_lengths: str = "",
+        vars_to_check: str = "",
     ):
-        super().__init__(env, target_bin, target_src, target_func, debugger, timeout_ms, var_lengths)
+        super().__init__(
+            env, target_bin, target_src, target_func, debugger, timeout_ms,
+            var_lengths, vars_to_check,
+        )
         self.data_only = data_only
 
     @property
@@ -342,8 +355,12 @@ class MemoryInjector(BaseInjector):
         debugger: str | None = None,
         timeout_ms: int = DEFAULT_TIMEOUT_MS,
         var_lengths: str = "",
+        vars_to_check: str = "",
     ):
-        super().__init__(env, target_bin, target_src, target_func, debugger, timeout_ms, var_lengths)
+        super().__init__(
+            env, target_bin, target_src, target_func, debugger, timeout_ms,
+            var_lengths, vars_to_check,
+        )
         self.payload_ptr = payload_ptr
         self.length_var = length_var
         # With a named variable the fault lands inside it; otherwise on the stack.
@@ -377,8 +394,12 @@ class GlobalInjector(BaseInjector):
         debugger: str | None = None,
         timeout_ms: int = DEFAULT_TIMEOUT_MS,
         var_lengths: str = "",
+        vars_to_check: str = "",
     ):
-        super().__init__(env, target_bin, target_src, target_func, debugger, timeout_ms, var_lengths)
+        super().__init__(
+            env, target_bin, target_src, target_func, debugger, timeout_ms,
+            var_lengths, vars_to_check,
+        )
         self.target_global = target_global
 
     @property

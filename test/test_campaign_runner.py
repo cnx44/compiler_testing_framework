@@ -665,6 +665,7 @@ class CampaignRunTest(unittest.TestCase):
             data_only=False,
             debugger=None,
             timeout_ms=1250,
+            vars_to_check="x",
         )
         self.assertEqual(
             injector_class.return_value.run.call_args_list,

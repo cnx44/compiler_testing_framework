@@ -96,6 +96,12 @@ def dump_requested_variables(vars_to_check):
                 print_value(var_name, f"*{var_name}@{var_len}")
 
 
+def redirect_inferior_output(out_file):
+    """Send the inferior's stdout to ``out_file``, keeping its --args arguments."""
+    arguments = gdb.parameter("args") or ""
+    gdb.execute(f"set args {arguments} > {out_file}")
+
+
 def start_at_function(target_func):
     """Start the inferior and stop at the entry of ``target_func``."""
     gdb.execute("start")

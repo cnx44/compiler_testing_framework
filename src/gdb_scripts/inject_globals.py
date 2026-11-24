@@ -6,7 +6,7 @@ import re
 
 # Tell GDB's Python interpreter to look in the current folder for imports
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from gdb_utils import continue_and_dump_state, start_at_function
+from gdb_utils import continue_and_dump_state, start_at_function, redirect_inferior_output
 
 gdb.execute("set pagination off")
 gdb.execute("set confirm off")
@@ -65,7 +65,7 @@ def inject_global():
     max_steps = int(max_steps_env)
     
     out_file = os.environ.get("INFERIOR_OUT", ".inferior_out.txt")
-    gdb.execute(f"set args > {out_file}")
+    redirect_inferior_output(out_file)
     # Extract candidates before start to avoid slow info variables!
     candidates = []
     if not target_global:

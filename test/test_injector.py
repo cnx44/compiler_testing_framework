@@ -241,6 +241,20 @@ rax 0x4
         self.assertEqual(call_args.kwargs["env"]["ENTRY_FUNC"], "main")
         self.assertEqual(call_args.kwargs["timeout"], 5)
 
+    @patch("src.injector.subprocess.run")
+    def test_run_exports_variables_to_check(self, run_process):
+        run_process.return_value = subprocess.CompletedProcess([], 0, "", "")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "main.c"
+            source.write_text("return 0;\n", encoding="utf-8")
+            injector = self._injector(str(source))
+            injector.vars_to_check = "x,G"
+            injector._extract_state = Mock(return_value=ExecutionState())
+            with chdir(directory):
+                injector.run()
+
+        self.assertEqual(run_process.call_args.kwargs["env"]["VARS_TO_CHECK"], "x,G")
+
 
 class InjectorImplementationsTest(unittest.TestCase):
     def test_factory_creates_register_injector(self):
@@ -278,6 +292,17 @@ class InjectorImplementationsTest(unittest.TestCase):
             [(item.payload_ptr, item.length_var) for item in injectors],
             [("buffer", "8"), ("value", "")],
         )
+
+    def test_factory_passes_every_target_variable_to_the_state_dump(self):
+        injectors = BaseInjector.create_for_target(
+            GlobalInjection(),
+            Environment(),
+            "program",
+            "main.c",
+            TargetFunction("main", (TargetVariable("x"), TargetVariable("G", is_global=True))),
+        )
+
+        self.assertEqual(injectors[0].vars_to_check, "x,G")
 
     def test_factory_creates_generic_memory_injector_without_variables(self):
         injectors = BaseInjector.create_for_target(

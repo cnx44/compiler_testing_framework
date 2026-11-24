@@ -1,0 +1,745 @@
+\documentclass[12pt,a4paper]{article}
+
+%------------------------------------------------------------------------------
+%	REQUIRED PACKAGES AND  CONFIGURATIONS
+%------------------------------------------------------------------------------
+% PACKAGES FOR TITLES
+\usepackage{titlesec}
+\usepackage{color}
+
+% PACKAGES FOR LANGUAGE AND FONT
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage[T1]{fontenc} % Font encoding
+
+% PACKAGES FOR IMAGES
+\usepackage{graphicx}
+\graphicspath{{Images/}} % Path for images' folder
+\usepackage{eso-pic} % For the background picture on the title page
+\usepackage{subfig} % Numbered and caption subfigures using \subfloat
+\usepackage{caption} % Coloured captions
+\usepackage{transparent}
+
+% STANDARD MATH PACKAGES
+\usepackage{amsmath}
+\usepackage{amsthm}
+\usepackage{bm}
+\usepackage[overload]{empheq}  % For braced-style systems of equations
+
+% PACKAGES FOR TABLES
+\usepackage{tabularx}
+\usepackage{longtable} % tables that can span several pages
+\usepackage{colortbl}
+
+% PACKAGES FOR ALGORITHMS (PSEUDO-CODE)
+\usepackage{algorithm}
+\usepackage{algorithmic}
+
+% PACKAGES FOR REFERENCES & BIBLIOGRAPHY
+\usepackage[colorlinks=true,linkcolor=black,anchorcolor=black,citecolor=black,filecolor=black,menucolor=black,runcolor=black,urlcolor=black]{hyperref} % Adds clickable links at references
+\usepackage{cleveref}
+\usepackage[square, numbers, sort&compress]{natbib} % Square brackets, citing references with numbers, citations sorted by appearance in the text and compressed
+\bibliographystyle{plain} % You may use a different style adapted to your field
+
+% PACKAGES FOR THE APPENDIX
+\usepackage{appendix}
+
+% PACKAGES FOR ITEMIZE & ENUMERATES 
+\usepackage{enumitem}
+
+% OTHER PACKAGES
+\usepackage{amsthm,thmtools,xcolor} % Coloured "Theorem"
+\usepackage{comment} % Comment part of code
+\usepackage{fancyhdr} % Fancy headers and footers
+\usepackage{lipsum} % Insert dummy text
+\usepackage{tcolorbox} % Create coloured boxes (e.g. the one for the key-words)
+\usepackage{stfloats} % Correct position of the tables
+
+%-------------------------------------------------------------------------
+%	NEW COMMANDS DEFINED
+%-------------------------------------------------------------------------
+% EXAMPLES OF NEW COMMANDS -> here you see how to define new commands
+\newcommand{\bea}{\begin{eqnarray}} % Shortcut for equation arrays
+\newcommand{\eea}{\end{eqnarray}}
+\newcommand{\e}[1]{\times 10^{#1}}  % Powers of 10 notation
+\newcommand{\mathbbm}[1]{\text{\usefont{U}{bbm}{m}{n}#1}} % From mathbbm.sty
+\newcommand{\pdev}[2]{\frac{\partial#1}{\partial#2}}
+% NB: you can also override some existing commands with the keyword \renewcommand
+
+%----------------------------------------------------------------------------
+%	ADD YOUR PACKAGES (be careful of package interaction)
+%----------------------------------------------------------------------------
+\usepackage{geometry}
+\usepackage{listings}
+\usepackage{amssymb}
+
+%----------------------------------------------------------------------------
+%	ADD YOUR DEFINITIONS AND COMMANDS (be careful of existing commands)
+%----------------------------------------------------------------------------
+% Text added in the completion of the draft
+\newenvironment{added}{\color{blue}}{}
+\newcommand{\addtext}[1]{\textcolor{blue}{#1}}
+
+% Page geometry
+\geometry{a4paper, margin=1in}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    backgroundcolor=\color{gray!10},
+    frame=single,
+    rulecolor=\color{gray!40},
+    breaklines=true,
+    captionpos=b,
+    showstringspaces=false
+}
+
+% Do not change Configuration_files/config.tex file unless you really know what you are doing. 
+% This file ends the configuration procedures (e.g. customizing commands, definition of new commands)
+\input{Configuration_files/config}
+
+% Insert here the info that will be displayed into your Title page 
+% -> title of your work
+\renewcommand{\title}{A testing environment for ASPIS}
+% -> author name and surname
+\renewcommand{\author}{O. Quin, E. Spampinato}
+% -> MSc course
+\newcommand{\course}{project}
+% -> advisor name and surname
+\newcommand{\advisor}{William Fornaciari}
+% IF AND ONLY IF you need to modify the co-supervisors you also have to modify the file Configuration_files/title_page.tex (ONLY where it is marked)
+\newcommand{\firstcoadvisor}{Davide Baroffio} % insert if any otherwise comment
+%\newcommand{\secondcoadvisor}{Name Surname} % insert if any otherwise comment
+% -> academic year
+\newcommand{\YEAR}{2025-26 }
+
+%-------------------------------------------------------------------------
+%	BEGIN OF YOUR DOCUMENT
+%-------------------------------------------------------------------------
+\begin{document}
+
+%-----------------------------------------------------------------------------
+% TITLE PAGE
+%-----------------------------------------------------------------------------
+% Do not change Configuration_files/TitlePage.tex (Modify it IF AND ONLY IF you need to add or delete the Co-advisors)
+% This file creates the Title Page of the document
+\input{Configuration_files/title_page}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%     THESIS MAIN TEXT     %%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%-----------------------------------------------------------------------------
+% INTRODUCTION
+%-----------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:introduction}
+
+ASPIS is a set of LLVM passes that add software-implemented fault tolerance to C/C++ programs at compile time. Data protection (EDDI, SEDDI, FDSC) duplicates operations and inserts consistency checks; control-flow protection (CFCSS, RASM, inter-RASM) inserts signature checks on the basic blocks. When a check fails, ASPIS calls a handler (\texttt{DataCorruption\_Handler} or \texttt{SigMismatch\_Handler}).
+
+
+This project is a framework to test these protections. Given one or more source files and a protection configuration, it:
+\begin{itemize}
+    \item compiles the program twice: once with a plain compiler (\emph{Oracle}, the reference) and once through ASPIS;
+    \item runs both binaries, measures execution time and binary size, and records output and variables at the end of the selected functions;
+    \item injects single bit-flips into the ASPIS binary through GDB (registers, stack memory, global variables);
+    \item compares each injected execution with the Oracle and classifies its outcome.
+\end{itemize}
+
+The outcomes of an injection are:
+\begin{itemize}
+    \item \textbf{Masked:} output and observed variables are equal to the Oracle.
+    \item \textbf{Latent:} output is equal to the Oracle, but at least one configured variable differs.
+    \item \textbf{SDC (Silent Data Corruption):} stdout or stderr differ from the Oracle and ASPIS did not report anything.
+    \item \textbf{Timeout:} the execution exceeded the per-process timeout (e.g. infinite loop caused by a corrupted jump).
+    \item \textbf{Crash:} the program was terminated by a signal (SIGSEGV, SIGILL, ...).
+    \item \textbf{ASPIS Data / ASPIS CF:} the fault was detected by the data or control-flow protection.
+\end{itemize}
+
+Campaigns are described by \texttt{.cfg} files, which can be written by hand or generated by a terminal user interface (TUI). The TUI is also used to run campaigns and inspect their results. ASPIS itself is not part of the project: an external installation is used through its \texttt{aspis.sh} script.
+
+The source code is in \texttt{src/}, the tests in \texttt{test/} and example programs in \texttt{samples/}. The \texttt{README.md} (in Italian) contains a more detailed reference of the grammar, the outputs and the common errors.
+
+
+\section{Tutorial: How to use}
+
+\subsection{Prerequisites}
+\begin{itemize}
+    \item \texttt{Python 3} with \texttt{curses} support
+    \item \texttt{ASPIS} scripts
+    \item \texttt{clang}, \texttt{opt}, \texttt{llvm-link} compatible with ASPIS
+    \item \texttt{GDB}
+\end{itemize}
+
+A virtual environment is needed to use the framework and run tests:
+\begin{lstlisting}[language=bash]
+source .venv/bin/activate
+pip install -r requirements.txt
+\end{lstlisting}
+
+To use the TUI:
+\begin{lstlisting}[language=bash]
+python3 -m src.front_end
+\end{lstlisting}
+
+\subsubsection*{Commands}
+\begin{itemize}
+    \item $\uparrow$ / $\downarrow$ or \texttt{j} / \texttt{k}: scroll
+    \item $\leftarrow$ / $\rightarrow$ or \texttt{h} / \texttt{l}: view different test/result
+    \item \texttt{Enter}: confirm
+    \item \texttt{Space}: multiple selection
+    \item \texttt{Esc} or \texttt{q} (signaled): cancel or exit
+    \item \texttt{s}: select current directory
+\end{itemize}
+
+\subsection{Configure Toolchain}
+This first step is mandatory to set up the toolchain and use the framework correctly.
+\begin{itemize}
+    \item \textbf{ASPIS script:} path to the \texttt{aspis.sh} executable.
+    \item \textbf{LLVM bin directory:} folder containing the LLVM binaries.
+    \item \textbf{Oracle compiler:} the C compiler (ex: \texttt{clang}).
+    \item \textbf{Additional ASPIS flags:} options passed to \texttt{aspis.sh} for every test (ex: \texttt{--no-cleanup --coarse-grained}). They are different from the compiler flags of a single test.
+\end{itemize}
+The settings are saved in \texttt{.aspis-tui.json} in the directory from which the TUI was started. They can also be given with the command line options \texttt{--aspis-path}, \texttt{--llvm-path}, \texttt{--compiler}, \texttt{--aspis-flags} or with the environment variables \texttt{ASPIS\_PATH}, \texttt{ASPIS\_LLVM\_PATH}, \texttt{ASPIS\_COMPILER}, \texttt{ASPIS\_FLAGS}; these take precedence over the saved file. GDB is taken from the \texttt{PATH}.
+
+
+\subsection{Create Configuration}
+Configurations allow to perform fault injection and/or overhead measurements. 
+
+\subsubsection*{File Selection (Source Code)}
+\begin{itemize}
+    \item \textbf{Select files:} allows to select multiple files in different directories.
+    \item \textbf{Batch directory:} automatically selects all files in the directory, it's not recursive.
+    \item \textbf{Link files together:} compiles multiple source files together.
+\end{itemize}
+
+\subsubsection*{Protection Flags}
+\begin{itemize}
+    \item \textbf{Data protection:} eddi, seddi, fdsc, none.
+    \item \textbf{Control-flow protection:} cfcss, rasm, inter-rasm, none.
+\end{itemize}
+Multiple choices per category are permitted, all possible combinations are generated and tested independently.
+
+\subsubsection*{Measurement and Execution}
+\begin{itemize}
+    \item \textbf{Measure overhead:} if set to true spatial and temporal overheads are measured.
+    \item \textbf{Measurement repetitions:} meaningful only if "measure overhead" is set to true, defines the number of independent measurements (to flatten statistical noise).
+    \item \textbf{Per-process timeout:} timeout to "detect" infinite loops, refers to a single execution of the tested program.
+    \item \textbf{Execution repetitions:} how many times the fault injection has to be performed on the generated binary.
+    \item \textbf{Compiler/linker flags:} additional compiler flags.
+\end{itemize}
+
+\subsubsection*{Fault Injection}
+\begin{itemize}
+    \item \textbf{Register (all registers):} targets all registers randomly.
+    \item \textbf{Register (data only registers):} excludes stack pointer, frame pointer, program counter, and ABI registers used for base addresses.
+    \item \textbf{Memory (local variables):} targets specified stack variables. If none specified, targets randomly in the deduced stack space.
+    \item \textbf{Global variables:} targets specified global variables. If none specified, targets random global variables.
+\end{itemize}
+Multiple selections are permitted, each type of injection will be performed \textless execution\_repetitions\textgreater \ times on each compiled binary.
+
+\subsubsection*{Functions and Variables to Target}
+For each file, scope functions and optional target variables have to be selected. This can be done graphically (browse source symbols) or manually.
+
+\textbf{Examples:}
+\begin{itemize}
+    \item \texttt{main(x, @y)}: targets the function main and x will be the local variable target of memory injection, y will be the global variable target of global injection.
+    \item \texttt{foo(a), main}: two functions are selected so the injection will be executed \textless execution\_repetitions\textgreater \ times on each of them.
+    \item \texttt{main(a, b)}: two local variables are selected, so the memory injection will be executed \textless execution\_repetitions\textgreater \ times on each of them.
+\end{itemize}
+Array size will be inferred statically, or it can be explicitly specified (ex: main(arr:5) or main(arr:len))
+Please note that specifying a variable as a length indicator can cause out of bound memory injection, since the variable may contain a random value at injection time.
+
+\subsubsection*{Program Arguments}
+The configuration has no field for the command line arguments of the tested program. If the program needs them (\texttt{argv}), they are written in a separate file with the same name as the source and extension \texttt{.values}, placed in the same directory. If the test links more sources, only the first one in \texttt{programs} is considered.
+
+For example, to run \texttt{program.c} as \texttt{./program 10 input-a}, create \texttt{program.values} next to it:
+\begin{lstlisting}
+args[1] = 10
+args[2] = input-a
+\end{lstlisting}
+\texttt{args[1]} becomes \texttt{argv[1]}, \texttt{args[2]} becomes \texttt{argv[2]}, and so on. Each value is passed as a single argument, also if it contains spaces, and without removing quotes. Lines with a different format are ignored. If the file does not exist, the program is run without arguments.
+
+The same arguments are used for every execution of the test: measurements, snapshots, profiling and injections.
+
+
+\subsubsection*{Example of .cfg file}
+\begin{lstlisting}
+name: test-example-eddi-cfcss-memory    
+programs: ["/path/to/example.c"]
+data_protection: eddi
+control_flow_protection: cfcss
+timeout_ms: 5000
+execution_repetitions: 100          // refers to fault injection
+measurement_repetitions: 10         // refers to overhead measurement
+compiler_flags: [-lm]
+injection: memory
+functions: [main(res)]              // memory injection in function main, local variable targeted: res
+\end{lstlisting}
+Please note that comments are not allowed in the actual syntax, this was just an explanation.
+
+A file can contain more tests one after the other, each starting with "\texttt{name:}". The order of the fields is fixed; only \texttt{name}, \texttt{programs}, \texttt{data\_protection} and \texttt{control\_flow\_protection} are mandatory. Omitted fields take these defaults: \texttt{timeout\_ms: 5000}, \texttt{execution\_repetitions: 1}, \texttt{measure\_overhead: true}, \texttt{measurement\_repetitions} equal to \texttt{execution\_repetitions}, \texttt{injection: register data\_only: false}, \texttt{functions: [main]}. Relative paths in \texttt{programs} are resolved from the directory of the \texttt{.cfg} file. The grammar is defined in \texttt{src/grammar.lark} (\texttt{grammar.bnf} in the root is outdated).
+
+
+\subsection{Edit Configuration}
+Allows to edit and delete single test cases in config files. Follows same principles as "create configuration".
+
+\subsection{Run Campaign}
+Select one or more campaigns named \texttt{\textless name\textgreater.cfg} to be run. Compilation and injection (especially if \textless execution\_repetitions\textgreater \ is high) can take a while.
+
+
+Inside a campaign, identical builds are reused: the Oracle is compiled once for tests with the same sources, flags and arguments, and the ASPIS binary once per protection combination. Tests that differ only in the injection type therefore do not recompile.
+
+If a test fails (compilation error, missing function, timeout of the fault-free execution, ...), the error is written in the log and the campaign continues with the next test.
+
+
+Produces two files in the same directory as \texttt{\textless name\textgreater.cfg}:
+\begin{itemize}
+    \item \texttt{\textless name\textgreater.log}: for debugging purposes.
+    \item \texttt{\textless name\textgreater\_summary\_\textless timestamp\textgreater.json}: meant to be read by the TUI.
+\end{itemize}
+The JSON is rewritten after each completed test, so it can be read while the campaign is still running. It contains, for each test, the Oracle and ASPIS results (output, return code, time samples with mean, standard deviation and standard error, binary size, variables, registers), the percentage differences, and the injection counters together with the full states of the SDC and Latent executions.
+
+
+\subsection{View Campaign Results}
+This view opens automatically after having run a campaign, but it can be also opened manually by selecting one of the \texttt{.json} files.  
+Different test results can be viewed by navigating "horizontally". Single execution instances can be accessed by pressing "s" for sdc, "t" for latent. These instances allow to see the actual differences in the outputs and local variables.
+
+\subsection{How to Write a Test}
+It is suggested to include some sort of output (on stdout) that allows to determine if the execution was successful or not. Without it it's impossible to distinguish silent data corruptions from latent data corruptions, making it unknown whether the bit-flip actually impacted the program execution.
+
+The program must be deterministic: the output of every injected run is compared with the one of the Oracle, so time, random numbers or addresses printed on stdout turn every injection into an SDC.
+
+The injections of the same test are run in parallel, each in its own GDB process. The tested program should not read or write files with a fixed path, because concurrent executions would interfere with each other.
+
+The framework does not provide data on stdin: all executions (measurements, snapshots, injections) are started with stdin connected to \texttt{/dev/null}, so every read returns end-of-file immediately (e.g. \texttt{scanf} fails and the variables stay uninitialized). Input data should therefore be written in the source code or given as command line arguments through the \texttt{.values} file.
+
+The test should not define \texttt{DataCorruption\_Handler} and \texttt{SigMismatch\_Handler}: they are linked automatically from \texttt{src/aspis\_handlers.c} and print the strings used to recognise an ASPIS detection.
+
+
+Files that are too small and fast can cause difficulties in measuring time overhead, turning into "statistical noise" rather than meaningful data (ex: the protected program appears faster than the baseline version).
+
+\subsection{Run the tests}
+\begin{lstlisting}[language=bash]
+python -m unittest discover -s test -p 'test_*.py' -v
+\end{lstlisting}
+\texttt{test/test\_dynamic\_inference.py} compiles small programs and starts GDB, so it can fail where \texttt{ptrace} is not allowed (containers, sandboxes) even when the other tests pass.
+
+
+\section{Architecture}
+\Cref{fig:architecture} shows the components of the framework and \cref{fig:sequence} the sequence of operations of a campaign.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth,height=0.85\textheight,keepaspectratio]{architectural_diagram.png}
+    \caption{Components of the framework.}
+    \label{fig:architecture}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth,height=0.85\textheight,keepaspectratio]{sequence_diagram.png}
+    \caption{Execution of a campaign.}
+    \label{fig:sequence}
+\end{figure}
+
+\subsection{Modules}
+\begin{itemize}
+    \item \texttt{src/front\_end.py}: TUI (\texttt{AspisTui}), configuration editor, toolchain settings, results viewer.
+    \item \texttt{src/source\_symbols.py}: extraction of functions, locals and globals from the sources with Tree-sitter, used by "browse source symbols".
+    \item \texttt{src/grammar.lark}: grammar of the \texttt{.cfg} format.
+    \item \texttt{src/config\_parser.py}: parses a \texttt{.cfg} into immutable dataclasses (\texttt{Campaign}, \texttt{RunnerTest}, \texttt{TargetFunction}, \texttt{TargetVariable}, \texttt{RegisterInjection}, \texttt{MemoryInjection}, \texttt{GlobalInjection}).
+    \item \texttt{src/config\_builder.py}: serializes the dataclasses back to \texttt{.cfg} text; used by the editor.
+    \item \texttt{src/env.py}: \texttt{Environment}, the external toolchain (ASPIS script, LLVM, compiler, GDB, ASPIS flags).
+    \item \texttt{src/campaign\_runner.py}: \texttt{ProgramRunner} with its subclasses \texttt{OracleRunner} and \texttt{AspisRunner} (compilation, measurements, snapshots), and \texttt{CampaignRun} (orchestration, classification, log and JSON).
+    \item \texttt{src/injector.py}: \texttt{BaseInjector} and its subclasses \texttt{RegisterInjector}, \texttt{MemoryInjector}, \texttt{GlobalInjector}.
+    \item \texttt{src/models.py}: \texttt{TerminationEvent}, \texttt{ExecutionState}, \texttt{ExecutionResult}.
+    \item \texttt{src/debug\_output.py}: parsing of the state dumps printed by the GDB scripts.
+    \item \texttt{src/gdb\_scripts/}: Python scripts executed inside GDB.
+    \item \texttt{src/aspis\_handlers.c}: default ASPIS handlers, linked to every protected binary.
+\end{itemize}
+
+\subsection{Execution of a test}
+For each test of the campaign, \texttt{CampaignRun.run\_campaign()}:
+\begin{enumerate}
+    \item reads the arguments from the \texttt{.values} file of the first source;
+    \item compiles the Oracle with \texttt{\textless compiler\textgreater\ -g -O0 \textless sources\textgreater\ \textless flags\textgreater} and the protected binary with \texttt{aspis.sh -g --llvm-bin ... \textless data mode\textgreater\ \textless cf mode\textgreater\ \textless sources\textgreater\ aspis\_handlers.c \textless flags\textgreater}, each in a temporary directory;
+    \item runs each binary \texttt{measurement\_repetitions} times, measuring wall-clock time, and keeps output and return code of the last run;
+    \item runs each binary once more under GDB for every configured function, to take a snapshot of arguments, locals, requested variables and registers at the end of the function;
+    \item creates the injectors with \texttt{BaseInjector.create\_for\_target()} and runs \texttt{execution\_repetitions} injections for each of them;
+    \item classifies the results against the Oracle, appends them to the JSON and writes the comparison in the log.
+\end{enumerate}
+The temporary directories are removed at the end of the campaign, also in case of errors.
+
+\subsection{Snapshots}
+The state is not taken at the exit of the process but at the end of the target function, while its frame is still alive. \texttt{gdb\_utils.py} puts a breakpoint at the function entry, finds the highest source line of the function in the DWARF line table, and continues to it (or to the return instruction, if the function is on a single line). There it prints the state in sections delimited by markers (e.g. \texttt{@@LOCALS@@}), which are parsed by \texttt{debug\_output.py}. The output of the program is redirected to a temporary file, so that it is not mixed with the output of GDB.
+
+\subsection{Injectors}
+\texttt{BaseInjector} contains everything that is common to the injection types: launch of GDB, timeout, reading of the output, extraction of the state and classification of the termination event. A subclass only defines:
+\begin{itemize}
+    \item \texttt{gdb\_script}: the path of the script to execute in GDB;
+    \item \texttt{setup()}: a dictionary of environment variables passed to the script.
+\end{itemize}
+GDB is started as \texttt{gdb --batch -q -x \textless script\textgreater\ --args \textless binary\textgreater\ \textless args\textgreater}. The configuration is passed to the scripts only through environment variables (\texttt{TARGET\_FUNC}, \texttt{MAX\_STEPS}, \texttt{TARGET\_REGS}, \texttt{PAYLOAD\_PTR}, \texttt{TARGET\_GLOBAL}, \texttt{VAR\_LENGTHS}, \texttt{INFERIOR\_OUT}, ...).
+
+Before the first injection, \texttt{setup()} runs \texttt{profile\_target.py}, which stops at the function entry, steps with \texttt{nexti} to the return line counting the executed instructions (\texttt{PROFILED\_STEPS}), and collects the registers that appear in the disassembly of the function (\texttt{PROFILED\_REGS}). The result is cached and shared by all the injections of the injector. Each injection then starts the program, stops at the function entry, executes a random number of instructions between 1 and \texttt{MAX\_STEPS}, flips one random bit and continues to the end of the function, where it dumps the state like a snapshot:
+\begin{itemize}
+    \item \texttt{inject\_registers.py}: one of the profiled registers, within its size. In data-only mode the stack pointer, frame pointer, program counter and argument registers are excluded (lists per architecture in \texttt{get\_arch\_config()}).
+    \item \texttt{inject\_memory.py}: a 4-byte word inside the target variable, whose address and size are taken from DWARF (with a fallback on the argument registers), or inside the stack frame between SP and FP if no variable is given.
+    \item \texttt{inject\_globals.py}: one bit of the target global, or of a random global of the first source found with \texttt{info variables}.
+\end{itemize}
+\texttt{create\_for\_target()} creates one \texttt{RegisterInjector} per function, and one \texttt{MemoryInjector} or \texttt{Global Injector} per target variable (one without target if none is given). The injections of an injector are run in parallel by a \texttt{ThreadPoolExecutor}. If GDB fails to start or to profile, the attempt is retried, up to as many extra attempts as repetitions; if the required number is not reached the test fails.
+
+\subsection{Classification}
+\texttt{BaseInjector.\_termination\_event()} decides how the injected process ended, in this order:
+\begin{enumerate}
+    \item \texttt{TIMEOUT}: GDB was killed after \texttt{timeout\_ms};
+    \item \texttt{ASPIS\_DATA} or \texttt{ASPIS\_CF}: the output contains the string printed by the corresponding handler;
+    \item \texttt{CRASHED}: GDB reports a signal;
+    \item \texttt{INTERNAL\_ERROR}: non-zero exit code of GDB or exception in the script; it is treated as a failed attempt and retried;
+    \item \texttt{RETURNED}: the end of the function was reached.
+\end{enumerate}
+\texttt{CampaignRun.\_classify\_injections()} splits the \texttt{RETURNED} results into SDC (stdout or stderr differ from the Oracle), Latent (output equal, a configured variable differs) and Masked. Two values that are both hexadecimal addresses are considered equal, since ASPIS changes the memory layout.
+
+\section{How to extend it}
+The general rule is that \texttt{CampaignRun} does not know the concrete injectors: it asks the factory for the objects and uses only the interface of \texttt{BaseInjector}. A configuration created by the TUI must be accepted by the same parser used to run campaigns, so grammar, parser, builder and editor are changed together.
+
+\subsection{Add an injection type}
+\begin{enumerate}
+    \item Add a dataclass for the new mode in \texttt{config\_parser.py} and include it in the type of \texttt{RunnerTest. injection}.
+    \item Add the keyword to \texttt{injection\_mode} in \texttt{grammar.lark} and the corresponding method in \texttt{RunnerConfig Transformer}.
+    \item Add the serialization in \texttt{injection\_text()} in \texttt{config\_builder.py}.
+    \item Add the option to the fault injection menu in \texttt{front\_end.py} (\texttt{\_edit\_injection()}).
+    \item Write the GDB script in \texttt{src/gdb\_scripts/}. It should use \texttt{start\_at\_function()} to reach the target, read its parameters from environment variables, and end with \texttt{continue\_and\_dump\_state()}, so that the state has the format expected by \texttt{BaseInjector}. Errors should be printed with the \texttt{[FATAL]} prefix.
+    \item Create a subclass of \texttt{BaseInjector} with \texttt{gdb\_script} and \texttt{setup()}; \texttt{setup()} normally calls \texttt{profile\_target()} to obtain \texttt{MAX\_STEPS}.
+    \item Add the case to \texttt{BaseInjector.create\_for\_target()}.
+    \item Add tests for parsing, round-trip, factory and generated GDB command (\texttt{test\_config\_parser.py}, \texttt{test\_config\_builder.py}, \texttt{test\_injector.py}).
+\end{enumerate}
+
+\subsection{Add a protection mode}
+When ASPIS adds a new pass, add the value to \texttt{DataProtectionMode} or \texttt{ControlFlowMode} in \texttt{config\_ parser.py}, to \texttt{DATA\_PROTECTION} or \texttt{CONTROL\_FLOW} in \texttt{grammar.lark}, and the corresponding \texttt{aspis.sh} option to \texttt{ASPIS\_DATA\_FLAGS} or \texttt{ASPIS\_CONTROL\_FLAGS} in \texttt{campaign\_runner.py}. Add it also to \texttt{DATA\_MODES} or \texttt{CONTROL\_MODES} in \texttt{front\_end.py} to make it selectable in the TUI. Options that do not change the protection axis (e.g. \texttt{--coarse-grained}) do not need code changes: they go in the additional ASPIS flags of the toolchain.
+
+\subsection{Add a termination event or outcome}
+If a new detection mechanism prints its own string, add the marker and the value of \texttt{TerminationEvent} in \texttt{injector.py} and \texttt{models.py}, the counter in \texttt{\_classify\_injections()}, and the label in \texttt{OUTCOME\_LABELS} and the key in \texttt{\_validate\_results()} in \texttt{front\_end.py}.
+
+\subsection{Add a metric}
+\begin{enumerate}
+    \item Collect it in \texttt{ProgramRunner.compile()} or \texttt{execute()} and store it in \texttt{self.results}.
+    \item Add the comparison in \texttt{\_measurement\_differences()} and the line in \texttt{\_measurement\_lines()}.
+    \item Show it in the results view of the TUI.
+    \item Test absolute value, percentage and the case where the Oracle value is zero.
+\end{enumerate}
+
+\subsection{Support another debugger}
+The GDB scripts use the GDB Python API, and \texttt{ProgramRunner} accepts only executables whose name contains \texttt{gdb}. Another debugger needs a new set of scripts that print the same markers, and a selection of the script in \texttt{BaseInjector.\_debugger\_command()} and \texttt{ProgramRunner.\_run\_debugger()}.
+
+\subsection{Current limitations}
+\begin{itemize}
+    \item \addtext{C++ campaigns targeting \texttt{main} have been run on programs with classes, namespaces, templates, the standard library and more than one source file. The Oracle is compiled with \texttt{clang}, which does not link the C++ standard library: a program that uses it needs \texttt{-lstdc++} in \texttt{compiler\_flags}.} Rust sources are accepted by the parser and by the symbol browser, but a Rust-only test is rejected.
+    \item \addtext{A target other than \texttt{main} gives wrong counters, in C and in C++. GDB ends the process at the end of the target function, so the output printed later is missing and every run that returns is counted as an SDC, even when the state matches the Oracle.}
+    \item \addtext{C++ target functions are limited. A name with a scope (\texttt{calc::twice}) is rejected by the parser. Methods, namespace members and templates are rejected at the snapshot, because \texttt{get\_end\_line()} does not find them with the short name or with the mangled name. For an overloaded function GDB picks the overload.}
+    \item \addtext{A function written on one source line gets 0 profiled steps, and its register injections stop the campaign, unless it is \texttt{main}.}
+    \item \addtext{If the highest DWARF line of a function belongs only to exception handling code, the breakpoint is not reached and the snapshot fails. This happens with a \texttt{main} that contains \texttt{try}/\texttt{catch}. The same \texttt{try}/\texttt{catch} in a function called by \texttt{main} works.}
+    \item \addtext{With EDDI and FDSC, a \texttt{main} that reads \texttt{argv[1]} and passes it to \texttt{atoi} does not compile: \texttt{opt} stops with ``Load operand must be a pointer''. With SEDDI it compiles, but the binary stops with ``Data corruption detected'' without any injection.}
+    \item \addtext{GDB loads the \texttt{.gdbinit} of the user. With pwndbg the values are printed in a different format and the counters change: the same campaign gave 30 Masked with pwndbg and 30 Latent without it. Campaigns must run with a GDB that does not load it.}
+    \item The random choices (step, register, bit) do not use a saved seed, so a single injection cannot be reproduced.
+    \item Oracle and ASPIS timings are taken in two sequential blocks, without warm-up.
+    \item The end of a function is approximated with its highest DWARF line: functions with early returns may not reach it.
+    \item The timeout is not applied to compilation.
+    \item Memory and global inference depend on the debug information and on the ABI; the other architectures listed in \texttt{get\_arch\_config()} are handled but not equivalent to x86-64.
+\end{itemize}
+
+
+\section{Examples of fault injection}
+For each injection category (registers, memory, global), a baseline version of a C program and its protected counterpart (EDDI+CFCSS) are compared.
+The target function is always \texttt{main} and no local/global variables were explicitly targeted.
+
+\subsection{Register injection}
+In this example, for each binary we perform two injection campaigns, one targeting all registers and one targeting data-only registers.
+
+\begin{lstlisting}[language=C]
+#include <stdio.h>
+
+int main() {
+    long sum_squares = 0;
+    double product = 1.0;
+    
+    for (int i = 1; i <= 20; i++) {
+        sum_squares += i * i;
+        product *= 1.5;
+    }
+    
+    printf("%ld %.2f\n", sum_squares, product);
+    return 0;
+}
+\end{lstlisting}
+
+\vspace{0.5cm}
+\noindent
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{baseline - inject all registers}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 49 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 21 
+  Timeouts (Infinite loop)  : 0 
+  Crashes (HW, Segfault)    : 30 
+  ASPIS Data (Detected)     : 0 
+  ASPIS CF (Detected)       : 0 
+\end{lstlisting}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{baseline - inject data-only registers}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 73 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 27 
+  Timeouts (Infinite loop)  : 0 
+  Crashes (HW, Segfault)    : 0 
+  ASPIS Data (Detected)     : 0 
+  ASPIS CF (Detected)       : 0 
+\end{lstlisting}
+\end{minipage}
+
+\vspace{0.3cm}
+\textbf{Comment:}\\
+Fault injection is behaving exactly as expected:
+\begin{itemize}
+    \item high SDCs due to the binary being unprotected.
+    \item high crashes in "all registers" injection, mitigated in "data-only registers" injection. This is due to the fact that "data-only" injection does not target structural registers like rsp, rbp, rip
+    \item high masked outputs. This happens when the target register is unused or is overwritten by the program.
+\end{itemize}
+
+\vspace{0.5cm}
+\noindent
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{EDDI+CFCSS - inject all registers}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 66 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 2 
+  Timeouts (Infinite loop)  : 10 
+  Crashes (HW, Segfault)    : 8 
+  ASPIS Data (Detected)     : 9 
+  ASPIS CF (Detected)       : 5 
+\end{lstlisting}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{EDDI+CFCSS - inject data-only registers}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 81 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 0 
+  Timeouts (Infinite loop)  : 0 
+  Crashes (HW, Segfault)    : 0 
+  ASPIS Data (Detected)     : 17 
+  ASPIS CF (Detected)       : 2 
+\end{lstlisting}
+\end{minipage}
+
+\vspace{0.3cm}
+\textbf{Comment:}\\
+Fault injection here gives interesting edge cases:
+\begin{itemize}
+    \item 2 SDCs managed to slip through in "all registers" injection. Register corruption can hit right after an EDDI check or can overwrite RIP to jump straight to the printf (bypassing EDDI and CFCSS checks). Rare cases but they can occur.
+    \item timeouts and crashes are present in "all registers" injection, but are eliminated in "data-only" injection
+    \item ASPIS Data: EDDI correctly captured data inconsistencies (more common in "data-only registers" injection)
+    \item ASPIS CF: CFCSS correctly captured control flow inconsistencies (more common in "all registers" injection)
+\end{itemize}
+
+
+\subsection{Memory injection}
+
+\begin{lstlisting}[language=C]
+#include <stdio.h>
+#define SIZE 20
+
+int main() {
+    int arr[SIZE];
+    int sum = 0;
+
+    for (int i = 0; i < SIZE; i++) {
+        arr[i] = i * 10;
+    }
+
+    for (int i = 0; i < SIZE; i++) {
+        sum += arr[i];
+    }
+
+    printf("Sum: %d\n", sum);
+    return 0;
+}
+\end{lstlisting}
+
+\vspace{0.5cm}
+\noindent
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{baseline}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 51 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 49 
+  Timeouts (Infinite loop)  : 0 
+  Crashes (HW, Segfault)    : 0 
+  ASPIS Data (Detected)     : 0 
+  ASPIS CF (Detected)       : 0 
+\end{lstlisting}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{EDDI+CFCSS}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 55 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 0 
+  Timeouts (Infinite loop)  : 3 
+  Crashes (HW, Segfault)    : 1 
+  ASPIS Data (Detected)     : 41 
+  ASPIS CF (Detected)       : 0 
+\end{lstlisting}
+\end{minipage}
+
+\vspace{0.3cm}
+\textbf{Comment:}\\
+Injection to the baseline successfully causes SDCs, while the protected binary successfully spots the memory corruptions. Injecting in the stack did not cause control-flow faults (in this particular program).
+
+
+\subsection{Global injection}
+
+\begin{lstlisting}[language=C]
+#include <stdio.h>
+
+int A = 0;
+int B = 100;
+int C = 200;
+
+void do_work() {
+    for (int i = 0; i < 50; i++) {
+        A += 1;
+    }
+    printf("Value of A: %d, B: %d, C: %d (Expected: 50, 100, 200)\\n", A, B, C);
+    fflush(stdout);
+}
+
+int main() {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    do_work();
+    return 0;
+}
+\end{lstlisting}
+
+\vspace{0.5cm}
+\noindent
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{baseline}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 0 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 100 
+  Timeouts (Infinite loop)  : 0 
+  Crashes (HW, Segfault)    : 0 
+  ASPIS Data (Detected)     : 0 
+  ASPIS CF (Detected)       : 0 
+\end{lstlisting}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\textbf{EDDI+CFCSS}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
+FAULT INJECTION RESULTS
+  Total injections          : 100
+  Masked                    : 0 
+  Latent (State mismatch)   : 0 
+  SDC (Silent Data Corrupt) : 0 
+  Timeouts (Infinite loop)  : 0 
+  Crashes (HW, Segfault)    : 0 
+  ASPIS Data (Detected)     : 100 
+  ASPIS CF (Detected)       : 0 
+\end{lstlisting}
+\end{minipage}
+
+\vspace{0.3cm}
+\textbf{Comment:}\\
+Global injection proved extremely precise, causing 100\% SDCs on the baseline binary. The EDDI protection layer managed to catch all of the injections. This type of injection did not affect control-flow.
+
+
+\subsection{Overhead measurements}
+To measure overhead effectively it is necessary to use programs with long execution times. If fast programs are used (such as the ones in the previous examples) the measurements would just turn into statistical noise (OS overhead dominates program execution time).
+
+\begin{lstlisting}[language=C]
+#include <stdio.h>
+#include <stdlib.h>
+#define SIZE 300
+
+static int A[SIZE][SIZE];
+static int B[SIZE][SIZE];
+static int C[SIZE][SIZE];
+
+void initialize() {
+    for (int i = 0; i < SIZE; i++) {
+        for (int j = 0; j < SIZE; j++) {
+            A[i][j] = i + j;
+            B[i][j] = i - j;
+            C[i][j] = 0;
+        }
+    }
+}
+
+void compute() {
+    for (int i = 0; i < SIZE; i++) {
+        for (int j = 0; j < SIZE; j++) {
+            int sum = 0;
+            for (int k = 0; k < SIZE; k++) {
+                if ((i + j + k) % 2 == 0) {
+                    sum += A[i][k] * B[k][j];
+                } else {
+                    sum -= A[i][k] * B[k][j];
+                }
+            }
+            C[i][j] = sum;
+        }
+    }
+}
+
+int main() {
+    initialize();
+    compute();
+    printf("Result check: %d\n", C[SIZE/2][SIZE/2]);
+    return 0;
+}
+\end{lstlisting}
+
+Here the results, compared to a baseline execution, compiled without optimizations.
+
+\begin{lstlisting}[basicstyle=\ttfamily\small, breaklines=false]
+EDDI-CFCSS
+  Binary size    : +36.91%
+  Execution time : +193.71%
+EDDI-only
+  Binary size    : +11.83%
+  Execution time : +98.82%
+CFCSS-only
+  Binary size    : +4.37%
+  Execution time : +49.74%
+\end{lstlisting}
+
+The benchmark reveals the true cost of software-based fault tolerance. EDDI doubles the execution time ($\sim$99\% overhead) because it must duplicate every mathematical and memory operation. 
+CFCSS adds a moderate $\sim$50\% penalty due to the branching logic requiring signature verification at every loop iteration. 
+When both protections are combined, the overhead jumps to $\sim$194\%. This is greater than the sum of its parts, demonstrating that stacking compiler protections causes significant performance drops, likely due to CPU register exhaustion and memory bandwidth bottlenecks.
+
+\end{document}

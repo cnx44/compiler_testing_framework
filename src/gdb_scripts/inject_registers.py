@@ -5,7 +5,7 @@ import sys
 
 # Tell GDB's Python interpreter to look in the current folder for imports
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from gdb_utils import continue_and_dump_state, start_at_function, get_arch_config
+from gdb_utils import continue_and_dump_state, start_at_function, get_arch_config, redirect_inferior_output
 
 gdb.execute("set pagination off")
 gdb.execute("set confirm off")
@@ -40,7 +40,7 @@ def inject_smart_register():
         profiled_regs = target_regs_env.split(",")
 
         out_file = os.environ.get("INFERIOR_OUT", ".inferior_out.txt")
-        gdb.execute(f"set args > {out_file}")
+        redirect_inferior_output(out_file)
         start_at_function(target_func)
 
         steps = random.randint(1, max_steps)
