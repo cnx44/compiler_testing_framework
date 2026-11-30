@@ -33,10 +33,10 @@ def get_all_globals():
             
         if in_source_files:
             if line.startswith("File "):
-                if target_src and target_src in line:
-                    in_target_file = True
-                else:
-                    in_target_file = False
+                # e.g. "File /path/main.c:". The name must match exactly, or
+                # "main.c" would also select the globals of "domain.c".
+                path = line[len("File "):].rstrip(":")
+                in_target_file = not target_src or os.path.basename(path) == target_src
                 continue
             
             if not in_target_file:
