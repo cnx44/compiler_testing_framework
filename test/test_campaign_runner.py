@@ -15,6 +15,7 @@ from src.campaign_runner import (
     args_from_values_file,
     classify_injections,
     comparison_lines,
+    oracle_compiler,
     source_files,
 )
 from src.config_parser import (
@@ -132,6 +133,17 @@ class OracleRunnerTest(unittest.TestCase):
         runner._compile([Path("main.c"), Path("helper.cpp")], ["-lm"])
         self.assertEqual(run.call_args.args[0], ["/usr/bin/clang", "-g", "-O0", "main.c",
                                                  "helper.cpp", "-lm", "-o", "/tmp/program"])
+
+    def test_default_clang_is_taken_from_llvm_path(self):
+        with tempfile.TemporaryDirectory() as llvm:
+            (Path(llvm) / "clang").touch()
+            self.assertEqual(oracle_compiler(Environment(llvm_path=llvm)), str(Path(llvm) / "clang"))
+            # An explicit compiler is kept as configured.
+            explicit = Environment(llvm_path=llvm, vanilla_compiler="/usr/bin/clang")
+            self.assertEqual(oracle_compiler(explicit), "/usr/bin/clang")
+        # Without a clang in llvm_path the PATH one is used.
+        self.assertEqual(oracle_compiler(Environment(llvm_path="/nonexistent")), "clang")
+        self.assertEqual(oracle_compiler(Environment()), "clang")
 
     def test_requires_a_configured_compiler(self):
         with self.assertRaisesRegex(RuntimeError, "vanilla_compiler"):

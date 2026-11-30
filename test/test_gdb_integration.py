@@ -72,6 +72,19 @@ class GdbIntegrationTest(unittest.TestCase):
         self.assertIn("Defaulting to 1 element.", result.state.debugger_output)
         self.assertIn("Total payload size: 8 bytes", result.state.debugger_output)
 
+    def test_random_global_comes_only_from_the_entry_source(self):
+        # "main.c" is a suffix of "domain.c": its globals must not be candidates.
+        (self.directory / "domain.c").write_text("int other = 1;\nint get(void) { return other; }\n")
+        source = self.directory / "main.c"
+        source.write_text("int get(void);\nint mine = 2;\n"
+                          "int main(void) {\n int s = mine;\n s += get();\n return s - 3;\n}\n")
+        binary = self.directory / "program"
+        subprocess.run([COMPILER, "-g", "-O0", str(source), str(self.directory / "domain.c"),
+                        "-o", str(binary)], check=True)
+        [injector] = create_injectors(GlobalInjection(), "gdb", binary, source, TargetFunction("main"))
+        for _ in range(5):
+            self.assertIn("[*] Injected global mine", injector.run().state.debugger_output)
+
     def test_injection_keeps_program_arguments_and_output(self):
         result = self.inject(
             '#include <stdio.h>\nint unused = 0;\n'

@@ -24,7 +24,10 @@ def source_globals(source):
         elif line.startswith("Non-debugging symbols:"):
             in_debug_symbols = False
         elif in_debug_symbols and line.startswith("File "):
-            in_source = not source or source in line
+            # e.g. "File /path/main.c:". The file name must match exactly, or
+            # "main.c" would also select the globals of "domain.c".
+            path = line[len("File "):].rstrip(":")
+            in_source = not source or os.path.basename(path) == source
         elif in_debug_symbols and in_source:
             # e.g. "12:	int counter;" or "static float table[10];"
             match = re.search(r"\b([A-Za-z_]\w*)(?:\s*\[.*\])?\s*;", line)

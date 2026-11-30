@@ -185,6 +185,13 @@ L'Oracle è la baseline funzionale e prestazionale. È compilato con simboli di
 debug e senza ottimizzazioni perché la raccolta dello stato dipende dalle
 informazioni DWARF e da una corrispondenza leggibile tra funzione e sorgente.
 
+Oracle e ASPIS devono usare la stessa versione di LLVM, altrimenti l'overhead
+misurato include anche la differenza fra i due compilatori (su `-O0` può valere
+decine di punti percentuali). Per questo, se l'`Oracle compiler` è il valore
+predefinito `clang` e `<LLVM bin directory>/clang` esiste, viene usato
+quest'ultimo invece del `clang` trovato nel `PATH`. Un percorso esplicito (per
+esempio `/usr/bin/clang`) viene invece rispettato.
+
 ### Compilazione ASPIS
 
 Il comando costruito dal runner è equivalente a:
@@ -311,8 +318,7 @@ La voce **Configure toolchain** configura:
 |---|---|
 | `ASPIS script` | Percorso eseguibile di `aspis.sh`. |
 | `LLVM bin directory` | Directory che deve contenere almeno `clang`, `opt` e `llvm-link`. |
-| `Oracle compiler` | Comando usato per compilare il binario non protetto. |
-
+| `Oracle compiler` | Comando usato per compilare il binario non protetto. Con il valore `clang` viene usato il `clang` della `LLVM bin directory`, se presente (vedi [Compilazione Oracle](#compilazione-oracle)). |
 | `Additional ASPIS flags` | Opzioni destinate allo script ASPIS, per esempio `--no-cleanup --coarse-grained`. |
 
 Le impostazioni vengono salvate in `.aspis-tui.json` nella directory dalla
@@ -602,7 +608,8 @@ functions: [main]
 La sintassi `@` indica al framework che la variabile specificata è globale. 
 Nel primo caso, la factory crea un injector per ogni variabile globale (preceduta da `@`) configurata nella funzione.
 Nel secondo caso (nessuna variabile globale fornita esplicitamente), lo script analizza `info variables`, limita i candidati al
-sorgente di ingresso e ne sceglie uno casualmente. Dopo alcuni passi nella
+sorgente di ingresso (confrontando il nome esatto del file, quindi `main.c` non
+include le globali di `domain.c`) e ne sceglie uno casualmente. Dopo alcuni passi nella
 funzione, inverte un bit nei primi otto byte della globale scelta.
 
 ### Numero totale delle injection
@@ -618,6 +625,13 @@ Le ripetizioni dello stesso injector vengono avviate in modo concorrente tramite
 `ThreadPoolExecutor`. I tentativi falliti (errore del debugger, `INTERNAL_ERROR`)
 vengono ripetuti fino a `execution_repetitions` volte in più; se il campione
 resta incompleto il test fallisce con `Injection campaign incomplete`.
+
+I tentativi ripetuti non compaiono nei conteggi del JSON: il log riporta
+soltanto `Recovered N transient injection error(s)`. Di norma sono errori di
+avvio di GDB sotto carico, ma un errore dello script provocato dal fault stesso
+verrebbe scartato allo stesso modo. Se `N` non è trascurabile rispetto a
+`execution_repetitions`, conviene controllare il log prima di interpretare le
+percentuali.
 
 ## Uso della TUI
 
@@ -748,7 +762,7 @@ il compiler non è nel `PATH` o il debugger non è disponibile.
 
 ### View campaign results
 
-Carica un `campaign_summary_*.json` già prodotto. Il riepilogo funziona senza
+Carica un `<nome>_summary_*.json` già prodotto. Il riepilogo funziona senza
 rieseguire la campagna. Il log testuale non è incorporato nel JSON e quindi il
 tasto `g` è disponibile solo subito dopo un'esecuzione effettuata nella stessa
 sessione TUI.
@@ -791,18 +805,18 @@ Eseguendo `campaign.cfg` vengono creati, nella stessa directory:
 
 ```text
 campaign.log
-campaign_summary_YYYYMMDD_HHMMSS.json
+campaign_summary_YYYYMMDD_HHMMSS_ffffff.json
 ```
 
 Il `.log` è pensato per la diagnosi umana. Il JSON conserva risultati strutturati
 per analisi successive e per **View campaign results**.
 
-Il JSON viene aggiornato dopo ogni test completato con successo e contiene i
-risultati accumulati fino a quel momento. Il nome usa una risoluzione di un
-secondo: test completati nello stesso secondo aggiornano lo stesso file; test
-più lenti possono produrre più snapshot timestampati. Il file più recente è
-quello da consultare per il riepilogo finale. I test falliti compaiono nel log,
-ma non hanno un oggetto risultato nel JSON.
+Ogni esecuzione della campagna crea un solo JSON, con il timestamp del suo avvio
+(microsecondi compresi). Il file viene riscritto dopo ogni test completato con
+successo e contiene i risultati accumulati fino a quel momento, quindi può essere
+letto anche mentre la campagna è in corso. Il `.log` invece viene sovrascritto a
+ogni esecuzione. I test falliti compaiono nel log, ma non hanno un oggetto
+risultato nel JSON.
 
 Un estratto del log ha questa forma:
 
@@ -1011,6 +1025,12 @@ troppo basso per il debugger. Aumentare `timeout_ms` e confrontare il tempo di
 profiling/esecuzione senza injection prima di interpretarlo come effetto del
 fault.
 
+Il timeout è misurato a tempo reale e comprende l'avvio di GDB e lo stepping
+con `nexti`, che sono lenti. Le injection di un test girano già in parallelo:
+eseguire più campagne contemporaneamente (per esempio da più terminali) o
+caricare la macchina con altro lavoro fa aumentare i timeout senza che il fault
+ne sia la causa. Per risultati da confrontare, eseguire una campagna alla volta.
+
 ### `No global variables found to inject`
 
 Specificare una globale esplicita aggiungendo `@variabile` alla dichiarazione della
@@ -1032,15 +1052,10 @@ source .venv/bin/activate
 python -m unittest discover -s test -p 'test_*.py' -v
 ```
 
-Per i test principali, senza i test dinamici che avviano davvero GDB:
+Un singolo file di test (`test/` non è un package, quindi si usa `discover`):
 
 ```shell
-python -m unittest \
-  test.test_campaign_runner \
-  test.test_injector \
-  test.test_config_parser \
-  test.test_config_builder \
-  test.test_front_end -v
+python -m unittest discover -s test -p 'test_gdb_integration.py' -v
 ```
 
 I test in `test/test_gdb_integration.py` compilano piccoli programmi C e
@@ -1064,6 +1079,13 @@ dell'inferior, anche quando gli unit test sono verdi.
   tutte le architetture o forme di dato sono equivalenti.
 - Il punto di ritorno è approssimato con la linea DWARF più alta della funzione:
   funzioni con ritorni anticipati o line table insolite possono non raggiungerlo.
+- Una funzione scritta interamente su una riga (per esempio
+  `int f(int x) { return x + 1; }`) può essere osservata con lo snapshot, ma non
+  usata come target di injection: il profiling non conta istruzioni prima della
+  riga di ritorno e il test fallisce con `'f' has no instruction to inject into`.
+  Basta andare a capo dopo la `{`.
+- Gli errori di GDB durante un'injection vengono ripetuti e non conteggiati
+  (vedi [Numero totale delle injection](#numero-totale-delle-injection)).
 - Poiché `aspis_handlers.c` viene collegato automaticamente, un programma che
   definisce gli stessi handler può produrre simboli duplicati al link.
 
