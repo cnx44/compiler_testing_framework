@@ -97,15 +97,15 @@ def inject_diagnostic_memory():
             payload_byte_size = max_elements * data_type_size
             print(f"[DIAG] Total payload size: {payload_byte_size} bytes")
 
-            if base_addr > 0x1000 and payload_byte_size >= 4:
-                valid_offsets = list(range(0, payload_byte_size - 3, 4))
-                if valid_offsets:
-                    offset = random.choice(valid_offsets)
-                    target_address = base_addr + offset
-                    strategy_used = f"Config Bounds ({payload_ptr} + {offset})"
-                    print(f"[DIAG] Successfully calculated target: {hex(target_address)}")
+            if base_addr > 0x1000 and payload_byte_size > 0:
+                # Any byte of the payload, so that variables smaller than a
+                # word (char arrays, short) are injected too.
+                offset = random.randrange(payload_byte_size)
+                target_address = base_addr + offset
+                strategy_used = f"Config Bounds ({payload_ptr} + {offset})"
+                print(f"[DIAG] Successfully calculated target: {hex(target_address)}")
             else:
-                print("[DIAG] Invalid pointer or payload size too small.")
+                print("[DIAG] Invalid pointer or payload size.")
         except Exception as e:
             print(f"[DIAG] Exception during dynamic bound extraction: {e}")
 
@@ -120,34 +120,24 @@ def inject_diagnostic_memory():
             print(f"[DIAG] Fallback triggered. Stack bounds: SP={hex(rsp_val)}, FP={hex(rbp_val)}")
             
             if rbp_val > rsp_val + 8:
-                valid_offsets = list(range(0, (rbp_val - rsp_val) - 4, 4))
-                if valid_offsets:
-                    offset = random.choice(valid_offsets)
-                    target_address = rsp_val + offset
-                    strategy_used = "Safe Stack Bounds"
-                else:
-                    target_address = rsp_val
-                    strategy_used = "RSP Direct"
+                target_address = rsp_val + random.randrange(rbp_val - rsp_val)
+                strategy_used = "Safe Stack Bounds"
             else:
-                target_address = rsp_val
+                target_address = rsp_val + random.randrange(4)
                 strategy_used = "RSP Direct"
         except Exception as e:
             raise RuntimeError(f"No stack address to inject into: {e}")
 
     print(f"[DIAG] Final Injection Target: {hex(target_address)} (Strategy: {strategy_used})")
 
+    # Reading a single byte never goes past the end of the payload.
     inferior = gdb.selected_inferior()
-    mem_view = inferior.read_memory(target_address, 4)
-    mem_bytes = bytearray(mem_view)
-
-    bit_to_flip = random.randint(0, 31)
-    byte_index = bit_to_flip // 8
-    bit_index = bit_to_flip % 8
-
-    mem_bytes[byte_index] ^= (1 << bit_index)
+    mem_bytes = bytearray(inferior.read_memory(target_address, 1))
+    bit_to_flip = random.randrange(8)
+    mem_bytes[0] ^= 1 << bit_to_flip
     inferior.write_memory(target_address, bytes(mem_bytes))
 
-    print(f"[*] Injected memory successfully.")
+    print(f"[*] Injected memory at {hex(target_address)}, flipped bit {bit_to_flip}")
     
     continue_and_dump_state()
 

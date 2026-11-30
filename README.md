@@ -581,7 +581,8 @@ functions: [work(buffer:128)]
 La factory crea un `MemoryInjector` per ogni variabile configurata nella
 funzione. L'injector tenta di determinare indirizzo, tipo e dimensione tramite
 DWARF, con fallback sui registri ABI per alcuni parametri. Inverte quindi un bit
-casuale in una word di quattro byte dentro i limiti calcolati.
+casuale di un byte qualsiasi dentro i limiti calcolati, così anche variabili più
+piccole di una word (per esempio `char c[3]`) vengono colpite.
 
 Se la funzione non specifica variabili, viene creato un injector generico che
 usa un intervallo sicuro dello stack come fallback. L'inferenza dinamica dipende
