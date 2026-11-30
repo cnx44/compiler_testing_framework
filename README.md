@@ -250,6 +250,11 @@ sufficienti, lo snapshot può fallire.
 
 Su Linux e macOS viene usato GDB. Quando nessun debugger è imposto
 esplicitamente (il default), viene risolto l'eseguibile `gdb` nel `PATH` di sistema.
+GDB viene sempre avviato con `-nx`: un `.gdbinit` personale (per esempio pwndbg
+o `set print pretty`) non deve alterare l'output che viene analizzato. Gli script
+d'injection redirigono `stdout` e `stderr` del programma su file separati,
+mantenendo gli argomenti passati con `--args`, così i messaggi di GDB non vengono
+confrontati con lo `stderr` dell'Oracle.
 
 ## Installazione
 

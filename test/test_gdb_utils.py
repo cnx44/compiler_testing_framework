@@ -25,16 +25,24 @@ class TestGdbUtils(unittest.TestCase):
         gdb_mock.selected_frame.side_effect = None
         gdb_mock.selected_frame.return_value = MagicMock()
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_redirect_inferior_output_keeps_arguments(self):
         gdb_mock.parameter.return_value = "hello\\ world 10"
         gdb_utils.redirect_inferior_output("/tmp/out")
         gdb_mock.parameter.assert_called_once_with("args")
         gdb_mock.execute.assert_called_once_with("set args hello\\ world 10 > /tmp/out")
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_redirect_inferior_output_without_arguments(self):
         gdb_mock.parameter.return_value = None
         gdb_utils.redirect_inferior_output("/tmp/out")
         gdb_mock.execute.assert_called_once_with("set args  > /tmp/out")
+
+    @patch.dict(os.environ, {"INFERIOR_ERR": "/tmp/err"}, clear=True)
+    def test_redirect_inferior_output_separates_program_stderr(self):
+        gdb_mock.parameter.return_value = "10"
+        gdb_utils.redirect_inferior_output("/tmp/out")
+        gdb_mock.execute.assert_called_once_with("set args 10 > /tmp/out 2> /tmp/err")
 
     @patch('os.environ.get')
     def test_continue_and_dump_state_handles_crash(self, mock_env_get):

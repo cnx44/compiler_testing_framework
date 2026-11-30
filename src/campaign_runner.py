@@ -263,8 +263,9 @@ class ProgramRunner(ABC):
         if self.var_lengths:
             run_env["VAR_LENGTHS"] = ",".join(f"{k}:{v}" for k, v in self.var_lengths.items())
 
+        # -nx: a personal .gdbinit (e.g. pwndbg) changes the parsed output format.
         command = [
-            debugger, "--batch", "-q",
+            debugger, "-nx", "--batch", "-q",
             "-x", str(GDB_SCRIPTS_DIR / "snapshot_gdb.py"),
             "--args", self.exe, *args,
         ]

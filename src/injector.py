@@ -138,8 +138,9 @@ class BaseInjector(ABC):
         script: str,
         args: list[str] | None = None,
     ) -> list[str | Path]:
+        # -nx: a personal .gdbinit (e.g. pwndbg) changes the parsed output format.
         return [
-            debugger, "--batch", "-q", "-x", script,
+            debugger, "-nx", "--batch", "-q", "-x", script,
             "--args", self.target_bin, *(args or []),
         ]
 
@@ -161,6 +162,7 @@ class BaseInjector(ABC):
         env = os.environ.copy()
         env["TARGET_FUNC"] = self.target_func
         env["INFERIOR_OUT"] = os.devnull
+        env["INFERIOR_ERR"] = os.devnull
         profile_script = str(self.base_dir / "profile_target.py")
         try:
             result = subprocess.run(
@@ -208,17 +210,20 @@ class BaseInjector(ABC):
         if debugger is None:
             raise RuntimeError("gdb is not installed.")
 
-        # The GDB scripts redirect the program's own stdout into this file.
-        with tempfile.NamedTemporaryFile(delete=False) as temp_out:
-            inferior_out = Path(temp_out.name)
-        run_env["INFERIOR_OUT"] = str(inferior_out)
         run_env["ENTRY_FUNC"] = self.target_func
         if self.var_lengths:
             run_env["VAR_LENGTHS"] = self.var_lengths
         if self.vars_to_check:
             run_env["VARS_TO_CHECK"] = self.vars_to_check
 
-        try:
+        with tempfile.TemporaryDirectory(prefix="injection-") as directory:
+            # The GDB scripts redirect the program's own stdout and stderr into
+            # these files, so that GDB messages are not mistaken for program output.
+            inferior_out = Path(directory) / "stdout"
+            inferior_err = Path(directory) / "stderr"
+            run_env["INFERIOR_OUT"] = str(inferior_out)
+            run_env["INFERIOR_ERR"] = str(inferior_err)
+
             # The timeout catches infinite loops caused by corrupted jumps.
             try:
                 process = subprocess.run(
@@ -237,16 +242,11 @@ class BaseInjector(ABC):
                 stdout = self._decode_timeout_output(error.stdout)
                 stderr = self._decode_timeout_output(error.stderr)
 
-            try:
-                program_output = inferior_out.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                program_output = ""
+            state = self._extract_state(stdout, stderr, inferior_out, inferior_err)
 
-            event = self._termination_event(exit_code, stdout + stderr + program_output)
-            state = self._extract_state(stdout, stderr, inferior_out)
-        finally:
-            inferior_out.unlink(missing_ok=True)
-
+        event = self._termination_event(
+            exit_code, stdout + stderr + state.stdout + state.stderr
+        )
         return ExecutionResult(event=event, state=state)
 
     @staticmethod
@@ -268,14 +268,18 @@ class BaseInjector(ABC):
             return ""
         return output.decode() if isinstance(output, bytes) else output
 
-    def _extract_state(self, stdout: str, stderr: str, inferior_out: Path) -> ExecutionState:
-        program_output = ""
-        if inferior_out.exists():
-            program_output = inferior_out.read_text(encoding="utf-8", errors="replace").strip()
+    def _extract_state(
+        self,
+        stdout: str,
+        stderr: str,
+        inferior_out: Path,
+        inferior_err: Path | None = None,
+    ) -> ExecutionState:
+        """Split the program's own output from the debugger output."""
         state = ExecutionState(
-            stdout=program_output,
-            stderr=stderr,
-            debugger_output=stdout,
+            stdout=_read_text(inferior_out),
+            stderr=_read_text(inferior_err),
+            debugger_output=stdout + stderr,
         )
 
         try:
@@ -419,3 +423,12 @@ class NormalExecution(BaseInjector):
 
     def setup(self) -> dict:
         return {}
+
+
+def _read_text(path: Path | None) -> str:
+    if path is None:
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""

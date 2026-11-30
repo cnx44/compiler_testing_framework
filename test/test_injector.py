@@ -53,7 +53,7 @@ class BaseInjectorTest(unittest.TestCase):
             {"MAX_STEPS": "42", "TARGET_REGS": "rax,rbx"},
         )
         command = run_process.call_args.args[0]
-        self.assertEqual(command[:5], ["gdb", "--batch", "-q", "-x", str(injector.base_dir / "profile_target.py")])
+        self.assertEqual(command[:6], ["gdb", "-nx", "--batch", "-q", "-x", str(injector.base_dir / "profile_target.py")])
         self.assertEqual(command[-2:], ["--args", injector.target_bin])
         self.assertEqual(run_process.call_args.kwargs["env"]["TARGET_FUNC"], "target")
         self.assertEqual(run_process.call_args.kwargs["timeout"], 5)
@@ -103,12 +103,16 @@ rax 0x4
         with tempfile.TemporaryDirectory() as directory:
             inferior_out = Path(directory) / "inferior.txt"
             inferior_out.write_text("program output\n", encoding="utf-8")
+            inferior_err = Path(directory) / "inferior-err.txt"
+            inferior_err.write_text("program error\n", encoding="utf-8")
             state = self._injector(__file__)._extract_state(
-                output, "warning", inferior_out
+                output, "gdb warning", inferior_out, inferior_err
             )
 
         self.assertEqual(state.stdout, "program output")
-        self.assertEqual(state.stderr, "warning")
+        # GDB's own stderr must not be compared with the program's stderr.
+        self.assertEqual(state.stderr, "program error")
+        self.assertIn("gdb warning", state.debugger_output)
         self.assertEqual(state.variables, {"argc": "2", "x": "4"})
         self.assertEqual(state.registers, {"rax": "0x4"})
         self.assertEqual(state.error, "")
@@ -177,6 +181,21 @@ rax 0x4
                 self.assertIs(result.event, expected)
                 self.assertEqual(result.state.stdout, marker)
 
+    def test_program_stderr_is_read_from_its_own_file(self):
+        injector = RegisterInjector(Environment(), "/tmp/program", __file__, debugger="gdb")
+
+        def run_debugger(*args, **kwargs):
+            Path(kwargs["env"]["INFERIOR_ERR"]).write_text("program error\n")
+            return subprocess.CompletedProcess([], 0, "", "warning: gdb noise\n")
+
+        with patch.object(injector, "setup", return_value={}), patch(
+            "src.injector.shutil.which", return_value="gdb"
+        ), patch("src.injector.subprocess.run", side_effect=run_debugger):
+            result = injector.run()
+
+        self.assertEqual(result.state.stderr, "program error")
+        self.assertIn("gdb noise", result.state.debugger_output)
+
     @patch("src.injector.shutil.which", side_effect=lambda executable: executable)
     @patch("src.injector.subprocess.run")
     def test_profiling_receives_arguments_and_cache_changes_with_arguments(self, run_process, _which):
@@ -228,6 +247,7 @@ rax 0x4
             call_args.args[0],
             [
                 "gdb",
+                "-nx",
                 "--batch",
                 "-q",
                 "-x",

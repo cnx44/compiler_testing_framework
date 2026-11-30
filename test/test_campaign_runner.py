@@ -335,6 +335,8 @@ rax = 0x2
         runner._run_debugger("/opt/custom/gdb-multiarch", "main", [])
         command = run_process.call_args.args[0]
         self.assertEqual(command[0], "/opt/custom/gdb-multiarch")
+        # A personal .gdbinit (e.g. pwndbg) must not change the parsed output.
+        self.assertEqual(command[1], "-nx")
 
 
 class OracleRunnerTest(unittest.TestCase):

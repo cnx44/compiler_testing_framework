@@ -92,9 +92,17 @@ def dump_requested_variables(vars_to_check):
 
 
 def redirect_inferior_output(out_file):
-    """Send the inferior's stdout to ``out_file``, keeping its --args arguments."""
+    """Send the inferior's stdout to ``out_file``, keeping its --args arguments.
+
+    The stderr goes to INFERIOR_ERR when set, so GDB's own messages are not
+    mixed with the program's.
+    """
     arguments = gdb.parameter("args") or ""
-    gdb.execute(f"set args {arguments} > {out_file}")
+    redirection = f"> {out_file}"
+    err_file = os.environ.get("INFERIOR_ERR")
+    if err_file:
+        redirection += f" 2> {err_file}"
+    gdb.execute(f"set args {arguments} {redirection}")
 
 
 def start_at_function(target_func):
