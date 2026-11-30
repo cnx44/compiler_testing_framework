@@ -5,7 +5,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from src.campaign_runner import AspisRunner, CampaignRun, OracleRunner, ProgramRunner
+from src.campaign_runner import (
+    AspisRunner,
+    CampaignRun,
+    OracleRunner,
+    ProgramRunner,
+    oracle_compiler,
+)
 from src.config_parser import (
     Campaign,
     ControlFlowMode,
@@ -340,6 +346,17 @@ rax = 0x2
 
 
 class OracleRunnerTest(unittest.TestCase):
+    def test_default_clang_is_taken_from_llvm_path(self):
+        with tempfile.TemporaryDirectory() as llvm:
+            (Path(llvm) / "clang").touch()
+            self.assertEqual(oracle_compiler(Environment(llvm_path=llvm)), str(Path(llvm) / "clang"))
+            # An explicit compiler is kept as configured.
+            explicit = Environment(llvm_path=llvm, vanilla_compiler="/usr/bin/clang")
+            self.assertEqual(oracle_compiler(explicit), "/usr/bin/clang")
+        # Without a clang in llvm_path the PATH one is used.
+        self.assertEqual(oracle_compiler(Environment(llvm_path="/nonexistent")), "clang")
+        self.assertEqual(oracle_compiler(Environment()), "clang")
+
     @patch("src.campaign_runner.subprocess.run")
     def test_compile_uses_compiler_from_environment_and_all_sources(self, run_process):
         run_process.return_value = subprocess.CompletedProcess([], 0, "", "")

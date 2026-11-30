@@ -303,13 +303,27 @@ class ProgramRunner(ABC):
         return debug_output.section(output, start, end) or ""
 
 
+def oracle_compiler(environment: Environment) -> str:
+    """Prefer the clang of ``llvm_path`` when the compiler is the default ``clang``.
+
+    The first clang in PATH is often a different LLVM version from the one
+    ASPIS uses, which skews the overhead. An explicit compiler path is kept.
+    """
+    compiler = environment.vanilla_compiler
+    if compiler == "clang" and environment.llvm_path:
+        llvm_clang = Path(environment.llvm_path).expanduser() / "clang"
+        if llvm_clang.is_file():
+            return str(llvm_clang)
+    return compiler
+
+
 class OracleRunner(ProgramRunner):
     def _compile(
         self,
         sources: list[Path],
         compiler_flags: list[str] | None = None,
     ):
-        compiler = self.environment.vanilla_compiler
+        compiler = oracle_compiler(self.environment)
         if not compiler:
             raise RuntimeError("Environment.vanilla_compiler is not configured.")
         compile_result = subprocess.run(

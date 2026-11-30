@@ -185,6 +185,13 @@ L'Oracle è la baseline funzionale e prestazionale. È compilato con simboli di
 debug e senza ottimizzazioni perché la raccolta dello stato dipende dalle
 informazioni DWARF e da una corrispondenza leggibile tra funzione e sorgente.
 
+Oracle e ASPIS devono usare la stessa versione di LLVM, altrimenti l'overhead
+misurato include anche la differenza fra i due compilatori (su `-O0` può valere
+decine di punti percentuali). Per questo, se l'`Oracle compiler` è il valore
+predefinito `clang` e `<LLVM bin directory>/clang` esiste, viene usato
+quest'ultimo invece del `clang` trovato nel `PATH`. Un percorso esplicito (per
+esempio `/usr/bin/clang`) viene invece rispettato.
+
 ### Compilazione ASPIS
 
 Il comando costruito dal runner è equivalente a:
@@ -313,7 +320,7 @@ La voce **Configure toolchain** configura:
 |---|---|
 | `ASPIS script` | Percorso eseguibile di `aspis.sh`. |
 | `LLVM bin directory` | Directory che deve contenere almeno `clang`, `opt` e `llvm-link`. |
-| `Oracle compiler` | Comando usato per compilare il binario non protetto. |
+| `Oracle compiler` | Comando usato per compilare il binario non protetto. Con il valore `clang` viene usato il `clang` della `LLVM bin directory`, se presente (vedi [Compilazione Oracle](#compilazione-oracle)). |
 
 | `Additional ASPIS flags` | Opzioni destinate allo script ASPIS, per esempio `--no-cleanup --coarse-grained`. |
 
