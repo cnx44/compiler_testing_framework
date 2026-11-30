@@ -4,7 +4,6 @@ import os
 import sys
 import re
 
-# Tell GDB's Python interpreter to look in the current folder for imports
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from gdb_utils import continue_and_dump_state, start_at_function, redirect_inferior_output
 
@@ -13,7 +12,6 @@ gdb.execute("set confirm off")
 gdb.execute("set verbose off")
 
 def get_all_globals():
-    """Parses 'info variables' to find global and static variables defined in the source."""
     target_src = os.environ.get("TARGET_SRC", "")
     output = gdb.execute("info variables", to_string=True)
     candidates = []
@@ -44,9 +42,7 @@ def get_all_globals():
             if not in_target_file:
                 continue
                 
-            # Lines look like: "int my_global;" or "static float my_static[10];"
-            # We want to extract the variable name.
-            # Using a regex to capture the name just before a semicolon, array bracket, or equal sign
+            # GDB prints declarations such as "static float my_static[10];".
             match = re.search(r'\b([A-Za-z_][A-Za-z0-9_]*)(?:\s*\[.*\])?\s*;', line)
             if match:
                 candidates.append(match.group(1))

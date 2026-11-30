@@ -27,7 +27,6 @@ def main():
     except gdb.error:
         pass
 
-    # Extract snapshot data
     gdb.execute('printf "@@ARGS@@\\n"')
     try:
         gdb.execute("info args")

@@ -1,11 +1,3 @@
-"""Curses interface for creating and running ASPIS campaigns.
-
-Start it with ``python -m src.front_end --aspis-path /path/to/aspis``.
-The configuration editor deliberately exposes the same concepts and choices as
-``grammar.lark``; it does not maintain a second, incompatible configuration
-format.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -70,8 +62,6 @@ class _QuitTui(Exception):
 
 
 class FileSelection(list[Path]):
-    """Paths selected by the picker, including an optional bulk directory."""
-
     def __init__(self, paths: Iterable[Path], batch_directory: Path | None = None):
         super().__init__(paths)
         self.batch_directory = batch_directory
@@ -94,8 +84,6 @@ class ConfigurationDraft:
 
 
 class AspisTui:
-    """A small keyboard-first interface, kept independent from terminal setup."""
-
     def __init__(self, environment: Environment, start_dir: Path | None = None):
         self.environment = environment
         self.start_dir = (start_dir or Path.cwd()).resolve()
@@ -286,7 +274,7 @@ class AspisTui:
         self._campaign_summary(config.name, runner.results, runner.log)
 
     def _run_with_progress(self, runner: CampaignRun, config: Path) -> None:
-        """Keep curses on the main thread while the campaign reports events."""
+        # The worker queues progress updates because curses runs on the main thread.
         events = Queue()
         started = time.monotonic()
         updated = started
@@ -416,8 +404,8 @@ class AspisTui:
                 )
 
     def _sdc_inspector(self, name: str, result: dict, state_key: str = "sdc_states", title_prefix: str = "SDC") -> None:
-        sdc_states = result.get("injections", {}).get(state_key, [])
-        if not sdc_states:
+        states = result.get("injections", {}).get(state_key, [])
+        if not states:
             self._message(
                 f"No {title_prefix} results",
                 "There are no results to inspect for this test.",
@@ -428,9 +416,9 @@ class AspisTui:
         selected = 0
         offset = 0
         while True:
-            state = sdc_states[selected]
+            state = states[selected]
             lines = [
-                f"{title_prefix} INSPECTION ({selected + 1}/{len(sdc_states)}) - Test: {result['name']}",
+                f"{title_prefix} INSPECTION ({selected + 1}/{len(states)}) - Test: {result['name']}",
                 "",
                 "DIFFERENCES FROM ORACLE:",
             ]
@@ -443,15 +431,16 @@ class AspisTui:
                         "",
                     ])
 
-            oracle_vars = oracle.get("snapshots", {}).get(
-                state.get("function"), oracle
-            ).get("variables", {})
+            oracle_snapshot = oracle.get("snapshots", {}).get(state.get("function"), oracle)
+            oracle_vars = oracle_snapshot.get("variables", {})
             aspis_vars = state.get("variables", {})
-            var_lines = [
-                f"  {var}: ORACLE={oracle_vars.get(var, '<missing>')} ASPIS={aspis_vars.get(var, '<missing>')}"
-                for var in sorted(set(oracle_vars) | set(aspis_vars))
-                if oracle_vars.get(var) != aspis_vars.get(var)
-            ]
+            var_lines = []
+            for variable_name in sorted(set(oracle_vars) | set(aspis_vars)):
+                if oracle_vars.get(variable_name) == aspis_vars.get(variable_name):
+                    continue
+                expected = oracle_vars.get(variable_name, "<missing>")
+                actual = aspis_vars.get(variable_name, "<missing>")
+                var_lines.append(f"  {variable_name}: ORACLE={expected} ASPIS={actual}")
             if var_lines:
                 lines.append("--- VARIABLES ---")
                 lines.extend(var_lines)
@@ -474,10 +463,10 @@ class AspisTui:
             if key in (27, ord("q")):
                 return
             if key in (curses.KEY_LEFT, ord("h")):
-                selected = (selected - 1) % len(sdc_states)
+                selected = (selected - 1) % len(states)
                 offset = 0
             elif key in (curses.KEY_RIGHT, ord("l")):
-                selected = (selected + 1) % len(sdc_states)
+                selected = (selected + 1) % len(states)
                 offset = 0
             elif key in (curses.KEY_UP, ord("k")):
                 offset = max(0, offset - 1)
@@ -567,18 +556,11 @@ class AspisTui:
                 if self._choose(f"Delete test {campaign.runs[index].name}?",
                                 ("Cancel", "Delete")) != "Delete":
                     return
-                runs = [
-                    *campaign.runs[:index],
-                    *campaign.runs[index + 1 :],
-                ]
                 edited_runs = []
             else:
                 edited_runs = _campaign_from_draft(draft).runs
-                runs = [
-                    *campaign.runs[:index],
-                    *edited_runs,
-                    *campaign.runs[index + 1 :],
-                ]
+            runs = campaign.runs.copy()
+            runs[index:index + 1] = edited_runs
             text = campaign_to_text(Campaign(runs=runs))
             _validate_config_text(text)
             atomic_write_text(config, text)
@@ -678,15 +660,17 @@ class AspisTui:
                     suffixes=SOURCE_SUFFIXES,
                 )
                 if programs:
-                    draft.programs = [str(path.resolve()) for path in programs]
-                    bulk_directory = getattr(programs, "batch_directory", None)
+                    paths = [path.resolve() for path in programs]
+                    draft.programs = [str(path) for path in paths]
                     if mode == "Select files" and len(programs) > 1:
-                        parents = {path.resolve().parent for path in programs}
-                        independent_root = (
-                            bulk_directory.resolve()
-                            if bulk_directory
-                            else next(iter(parents)) if len(parents) == 1 else self.start_dir
-                        )
+                        bulk_directory = getattr(programs, "batch_directory", None)
+                        parents = {path.parent for path in paths}
+                        if bulk_directory:
+                            independent_root = bulk_directory.resolve()
+                        elif len(parents) == 1:
+                            independent_root = paths[0].parent
+                        else:
+                            independent_root = self.start_dir
                         draft.batch_directory = str(independent_root)
                     else:
                         draft.batch_directory = ""
@@ -727,9 +711,10 @@ class AspisTui:
             setattr(draft, key, value)
 
     def _scope_menu(self, draft: ConfigurationDraft) -> None:
-        scopes = {p: draft.functions.get(p, "main")
-                  if isinstance(draft.functions, dict) else draft.functions
-                  for p in draft.programs}
+        if isinstance(draft.functions, dict):
+            scopes = {program: draft.functions.get(program, "main") for program in draft.programs}
+        else:
+            scopes = dict.fromkeys(draft.programs, draft.functions)
         while True:
             labels = {f"{i + 1}. {p} · {scopes[p]}": p
                       for i, p in enumerate(draft.programs)}
@@ -772,14 +757,19 @@ class AspisTui:
         scopes = []
         for label in chosen:
             function = labels[label]
-            options = [*function.variables, *("@" + name for name in symbols.globals)]
-            variables = self._choose_many(
-                f"{function.name}: targets (locals / @globals); Enter allows none",
-                options, allow_empty=True,
-            ) if options else []
-            if variables is None:
-                return None
-            scopes.append(function.name + ("(" + ", ".join(variables) + ")" if variables else ""))
+            options = list(function.variables)
+            options.extend(f"@{name}" for name in symbols.globals)
+            scope = function.name
+            if options:
+                variables = self._choose_many(
+                    f"{function.name}: targets (locals / @globals); Enter allows none",
+                    options, allow_empty=True,
+                )
+                if variables is None:
+                    return None
+                if variables:
+                    scope += f"({', '.join(variables)})"
+            scopes.append(scope)
         return self._ask_text(f"Confirm scope for {path.name} (optional array length: x:4)", ", ".join(scopes))
 
     def _edit_injection(self, current: list[str]) -> list[str] | None:
@@ -826,7 +816,6 @@ class AspisTui:
     ):
         current = self.start_dir
         selected: set[Path] = set()
-        bulk_directory: Path | None = None
         index = 0
         offset = 0
         while True:
@@ -881,8 +870,10 @@ class AspisTui:
                 index = min(len(entries) - 1, index + 1)
             elif key == ord(" ") and multi and entries[index].is_file():
                 path = entries[index]
-                selected.symmetric_difference_update({path})
-                bulk_directory = None
+                if path in selected:
+                    selected.remove(path)
+                else:
+                    selected.add(path)
             elif key in (curses.KEY_ENTER, 10, 13, ord("l")):
                 path = entries[index]
                 if path.is_dir():
@@ -890,11 +881,8 @@ class AspisTui:
                 elif select_directory:
                     continue
                 elif multi:
-                    was_selected = path in selected
                     selected.add(path)
-                    if not was_selected:
-                        bulk_directory = None
-                    return FileSelection(sorted(selected), bulk_directory)
+                    return FileSelection(sorted(selected))
                 else:
                     return path
 
@@ -1082,7 +1070,6 @@ class AspisTui:
 
 
 def _validate_results(results) -> None:
-    """Validate the fields consumed by summaries and state inspectors."""
     def mapping(value, label):
         if not isinstance(value, dict):
             raise ValueError(f"{label} must be an object.")
@@ -1294,19 +1281,29 @@ def _configuration_text(
 
 
 def _draft_text(draft: ConfigurationDraft) -> str:
-    programs = draft.programs if draft.batch_directory else [draft.programs]
+    if draft.batch_directory:
+        program_groups = [[program] for program in draft.programs]
+    else:
+        program_groups = [draft.programs]
     modes = list(product(
-        _mode_values(draft.data_mode), _mode_values(draft.control_mode), _mode_values(draft.injection)
+        _mode_values(draft.data_mode),
+        _mode_values(draft.control_mode),
+        _mode_values(draft.injection),
     ))
     blocks = []
     used_names = set()
     multiple_modes = len(modes) > 1
-    for index, item in enumerate(programs, start=1):
-        run_programs = [item] if draft.batch_directory else item
+    for index, run_programs in enumerate(program_groups, start=1):
         base_name = draft.name
         if draft.batch_directory:
-            stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(item).stem).strip("-")
+            stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(run_programs[0]).stem).strip("-")
             base_name = f"{draft.name}-{stem or index}"
+        if isinstance(draft.functions, dict):
+            scopes = [draft.functions.get(program, "main") for program in run_programs]
+            file_functions = ", ".join(dict.fromkeys(scopes))
+        else:
+            file_functions = draft.functions
+
         for data_mode, control_mode, injection in modes:
             name = base_name
             if multiple_modes:
@@ -1316,17 +1313,10 @@ def _draft_text(draft: ConfigurationDraft) -> str:
             while candidate in used_names:
                 candidate = f"{name}-{duplicate}"
                 duplicate += 1
-            name = candidate
-            used_names.add(name)
-            if isinstance(draft.functions, dict):
-                file_functions = (draft.functions.get(item, "main") if draft.batch_directory
-                                  else ", ".join(dict.fromkeys(
-                                      draft.functions.get(p, "main") for p in run_programs)))
-            else:
-                file_functions = draft.functions
+            used_names.add(candidate)
             blocks.append(
                 _configuration_text(
-                    name,
+                    candidate,
                     run_programs,
                     data_mode,
                     control_mode,
@@ -1372,7 +1362,6 @@ def _validate_config_text(text: str) -> None:
 
 
 def _parse_config_text(text: str) -> Campaign:
-    """Parse configuration text with the same parser used for files on disk."""
     with NamedTemporaryFile("w", suffix=".cfg", encoding="utf-8", delete=False) as handle:
         handle.write(text)
         path = Path(handle.name)
@@ -1384,9 +1373,14 @@ def _parse_config_text(text: str) -> Campaign:
 
 def _wrapped_lines(lines: Iterable[str], width: int) -> list[str]:
     width = max(1, width)
-    return [line[index:index + width]
-            for line in lines
-            for index in range(0, max(1, len(line)), width)]
+    wrapped = []
+    for line in lines:
+        if not line:
+            wrapped.append("")
+            continue
+        for start in range(0, len(line), width):
+            wrapped.append(line[start:start + width])
+    return wrapped
 
 
 def _fit_lines(lines: Iterable[str], width: int, height: int) -> list[str]:

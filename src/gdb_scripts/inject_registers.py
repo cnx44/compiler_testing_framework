@@ -3,7 +3,6 @@ import random
 import os
 import sys
 
-# Tell GDB's Python interpreter to look in the current folder for imports
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from gdb_utils import continue_and_dump_state, start_at_function, get_arch_config, redirect_inferior_output
 
@@ -12,12 +11,10 @@ gdb.execute("set confirm off")
 gdb.execute("set verbose off")
 
 def get_max_bit(reg):
-    # Dynamically returns the maximum bit index based on the register's architectural size.
     try:
         reg_size_bytes = gdb.parse_and_eval(f"${reg}").type.sizeof
         return (reg_size_bytes * 8) - 1
     except gdb.error:
-        # Fallback just in case
         return 63
 
 def inject_smart_register():
@@ -27,7 +24,6 @@ def inject_smart_register():
         target_regs_env = os.environ.get("TARGET_REGS")
         data_only_mode = os.environ.get("DATA_ONLY_MODE", "0")
 
-        # Explicit error handling for missing variables
         if not target_func or not max_steps_env:
             print("\n[INJECTOR ERROR] Missing step or function environment variables.\n")
             return
@@ -46,23 +42,19 @@ def inject_smart_register():
         steps = random.randint(1, max_steps)
         gdb.execute(f"nexti {steps}", to_string=True)
 
-        # Apply the Data-Only filter if the flag was passed in Bash
         if data_only_mode == "1":
             arch_config = get_arch_config()
             pointer_blacklist = arch_config["pointer_blacklist"]
             safe_regs = [reg for reg in profiled_regs if reg not in pointer_blacklist]
             
-            # Fallback in the rare case the compiler only used pointers
             if not safe_regs:
                 safe_regs = arch_config["safe_regs_fallback"]
             target = random.choice(safe_regs)
         else:
-            # Use the full list, including pointers
             target = random.choice(profiled_regs)
 
         max_bit = get_max_bit(target)
 
-        # Inject strictly within the architectural boundaries
         bit = random.randint(0, max_bit)
         
         try:
@@ -91,7 +83,6 @@ def inject_smart_register():
 
         print(f"[*] Injected fault into {target} (Size: {max_bit + 1}-bit), flipped bit {bit}")
 
-        # Continue execution and dump the state for the Oracle to read
         continue_and_dump_state()
 
     except Exception as e:

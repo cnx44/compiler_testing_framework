@@ -3,7 +3,6 @@ import random
 import os
 import sys
 
-# Tell GDB's Python interpreter to look in the current folder for imports
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from gdb_utils import continue_and_dump_state, start_at_function, get_arch_config, redirect_inferior_output
 
@@ -16,7 +15,6 @@ def inject_diagnostic_memory():
     max_steps_env = os.environ.get("MAX_STEPS")
     data_only_mode = os.environ.get("DATA_ONLY_MODE", "0")
     
-    # Pulling the new generalized configuration variables
     payload_ptr = os.environ.get("PAYLOAD_PTR", "")
     length_var = os.environ.get("LENGTH_VAR", "")
 
@@ -29,7 +27,6 @@ def inject_diagnostic_memory():
 
     out_file = os.environ.get("INFERIOR_OUT", ".inferior_out.txt")
     redirect_inferior_output(out_file)
-    # Stop at Instruction 0 to cleanly read the function arguments
     start_at_function(target_func)
 
     target_address = None
@@ -37,23 +34,19 @@ def inject_diagnostic_memory():
 
     print(f"\n--- Diagnostic Injection Start (Data Mode: {data_only_mode}) ---")
 
-    # --- Strategy: Config-Defined Dynamic Bounds (Data-Only Mode) ---
     if data_only_mode == "1" and payload_ptr:
         try: # Outer Try Block to catch any extraction errors
-            # 1. Evaluate Base Pointer with ABI Fallback
             type_code = None
             try:
                 print(f"[DIAG] Evaluating base pointer: {payload_ptr}")
                 ptr_val = gdb.parse_and_eval(payload_ptr)
                 type_code = ptr_val.type.strip_typedefs().code
                 
-                # Extract data type size dynamically
                 if type_code in (gdb.TYPE_CODE_PTR, gdb.TYPE_CODE_ARRAY):
                     data_type_size = int(ptr_val.type.strip_typedefs().target().sizeof)
                 else:
                     data_type_size = int(ptr_val.type.sizeof)
                     
-               # Extract base physical address
                 if type_code == gdb.TYPE_CODE_PTR:
                     base_addr = int(ptr_val)
                 else:
@@ -61,7 +54,6 @@ def inject_diagnostic_memory():
                         raise ValueError(f"'{payload_ptr}' has no memory address (likely in a register).")
                     base_addr = int(ptr_val.address)
                     
-                # Bulletproof DWARF check: Test if the address is actually readable
                 try:
                     gdb.selected_inferior().read_memory(base_addr, 1)
                 except gdb.MemoryError:
@@ -75,7 +67,6 @@ def inject_diagnostic_memory():
                 
             print(f"[DIAG] Base address found: {hex(base_addr)}")
             
-            # 2. Extract dynamic length with ABI Fallback
             max_elements = 1
             if length_var:
                 try:
@@ -104,11 +95,9 @@ def inject_diagnostic_memory():
                     
             print(f"[DIAG] Payload length: {max_elements} elements")
             
-            # Calculate absolute byte boundaries
             payload_byte_size = max_elements * data_type_size
             print(f"[DIAG] Total payload size: {payload_byte_size} bytes")
 
-            # Ensure we have a valid, mapped pointer and enough size to flip 4 bytes
             if base_addr > 0x1000 and payload_byte_size >= 4:
                 valid_offsets = list(range(0, payload_byte_size - 3, 4))
                 if valid_offsets:
@@ -121,12 +110,10 @@ def inject_diagnostic_memory():
         except Exception as e:
             print(f"[DIAG] Exception during dynamic bound extraction: {e}")
 
-    # Random step forward into the execution
     steps = random.randint(1, max_steps)
     print(f"[DIAG] Stepping forward {steps} instructions...")
     gdb.execute(f"nexti {steps}", to_string=True)
 
-    # --- Strategy: Safe Stack Bounds (Fallback) ---
     if target_address is None:
         try:
             rsp_val = int(gdb.parse_and_eval("(unsigned long long)$sp"))
@@ -151,7 +138,6 @@ def inject_diagnostic_memory():
 
     print(f"[DIAG] Final Injection Target: {hex(target_address)} (Strategy: {strategy_used})")
 
-    # Execution: Read, Flip, Write
     inferior = gdb.selected_inferior()
     mem_view = inferior.read_memory(target_address, 4)
     mem_bytes = bytearray(mem_view)
@@ -165,7 +151,6 @@ def inject_diagnostic_memory():
 
     print(f"[*] Injected memory successfully.")
     
-    # Continue execution and dump the state for the Oracle to read
     continue_and_dump_state()
 
 try:

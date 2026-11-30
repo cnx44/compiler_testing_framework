@@ -2,6 +2,13 @@ from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 
+FUNCTION_NODES = {"function_definition", "function_item"}
+SCOPED_NODES = {
+    "namespace_definition", "class_specifier", "struct_specifier",
+    "impl_item", "trait_item", "mod_item", "template_declaration",
+}
+NESTED_FUNCTION_NODES = FUNCTION_NODES | {"lambda_expression", "closure_expression"}
+
 
 class SourceAnalysisError(ValueError):
     pass
@@ -21,18 +28,20 @@ class SourceSymbols:
     warnings: tuple[str, ...]
 
 
-def _walk(node):
+def _walk(node, skip_children_of=()):
     yield node
+    if node.type in skip_children_of:
+        return
     for child in node.named_children:
-        yield from _walk(child)
+        yield from _walk(child, skip_children_of)
 
 
 def _name(node):
-    if node is None:
-        return None
-    if node.type == "identifier":
-        return node.text.decode("utf-8")
-    return _name(node.child_by_field_name("declarator"))
+    while node is not None:
+        if node.type == "identifier":
+            return node.text.decode("utf-8")
+        node = node.child_by_field_name("declarator")
+    return None
 
 
 def _bindings(node, rust):
@@ -41,7 +50,9 @@ def _bindings(node, rust):
             return []
         pattern = node.child_by_field_name("pattern") or node.child_by_field_name("name")
         # Complex destructuring is deliberately left to manual input.
-        return [pattern.text.decode()] if pattern and pattern.type == "identifier" else []
+        if pattern and pattern.type == "identifier":
+            return [pattern.text.decode()]
+        return []
     if node.type not in {"declaration", "parameter_declaration"}:
         return []
     names = []
@@ -68,34 +79,40 @@ def analyze_source(path: str | Path) -> SourceSymbols:
     if tree.root_node.has_error:
         raise SourceAnalysisError(f"Syntax errors or unsupported syntax in {path}; use manual input.")
     rust = language == "rust"
-    functions, globals_, warnings = [], [], []
+    name_field = "name" if rust else "declarator"
+    functions = []
+    globals_ = []
+    warnings = []
+    counts = {}
 
-    def visit(node):
-        if node.type in {"function_definition", "function_item"}:
-            name = _name(node.child_by_field_name("name") if rust else node.child_by_field_name("declarator"))
-            if name:
-                variables = []
-                def locals_in(part):
-                    if part != node and part.type in {"function_definition", "function_item", "lambda_expression", "closure_expression"}:
-                        return
-                    variables.extend(_bindings(part, rust))
-                    for child in part.named_children:
-                        locals_in(child)
-                locals_in(node)
-                functions.append(FunctionSymbols(name, node.start_point.row + 1, tuple(dict.fromkeys(variables))))
-            else:
-                warnings.append(f"Qualified/complex function at line {node.start_point.row + 1}: manual input required.")
-            return
-        if node.type in {"namespace_definition", "class_specifier", "struct_specifier", "impl_item", "trait_item", "mod_item", "template_declaration"}:
-            warnings.append(f"Scoped or generic symbols at line {node.start_point.row + 1} omitted; use manual input.")
-            return
-        globals_.extend(_bindings(node, rust))
+    scope_boundaries = FUNCTION_NODES | SCOPED_NODES
+    for node in _walk(tree.root_node, scope_boundaries):
+        if node.type not in scope_boundaries:
+            globals_.extend(_bindings(node, rust))
+            continue
+
+        line = node.start_point.row + 1
+        if node.type in SCOPED_NODES:
+            warnings.append(f"Scoped or generic symbols at line {line} omitted; use manual input.")
+            continue
+
+        name = _name(node.child_by_field_name(name_field))
+        if not name:
+            warnings.append(f"Qualified/complex function at line {line}: manual input required.")
+            continue
+
+        variables = []
         for child in node.named_children:
-            visit(child)
+            for part in _walk(child, NESTED_FUNCTION_NODES):
+                variables.extend(_bindings(part, rust))
+        functions.append(FunctionSymbols(name, line, tuple(dict.fromkeys(variables))))
+        counts[name] = counts.get(name, 0) + 1
 
-    visit(tree.root_node)
-    counts = {f.name: sum(other.name == f.name for other in functions) for f in functions}
-    if any(count > 1 for count in counts.values()):
+    unique_functions = [function for function in functions if counts[function.name] == 1]
+    if len(unique_functions) != len(functions):
         warnings.append("Overloaded function names omitted: debugger signatures require manual configuration.")
-    return SourceSymbols(tuple(f for f in functions if counts[f.name] == 1),
-                         tuple(dict.fromkeys(globals_)), tuple(dict.fromkeys(warnings)))
+    return SourceSymbols(
+        tuple(unique_functions),
+        tuple(dict.fromkeys(globals_)),
+        tuple(dict.fromkeys(warnings)),
+    )

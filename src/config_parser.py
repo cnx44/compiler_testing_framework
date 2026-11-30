@@ -4,7 +4,7 @@ from enum import Enum
 from pathlib import Path
 from typing import cast
 
-from lark import Lark, Transformer
+from lark import Lark, Token, Transformer
 
 from src.constants import DEFAULT_TIMEOUT_MS
 
@@ -96,9 +96,6 @@ class RunnerConfigTransformer(Transformer):
     def programs(self, items):
         return list(items)
 
-    def word_list(self, items):
-        return list(items)
-
     def COMPILER_FLAG(self, token):
         return str(token)
 
@@ -106,19 +103,16 @@ class RunnerConfigTransformer(Transformer):
         return list(items)
 
     def compiler_flags(self, items):
-        lists = [item for item in items if isinstance(item, list)]
-        return ("compiler_flags", lists[0] if lists else [])
+        return ("compiler_flags", items[1] if len(items) == 3 else [])
 
     def execution_repetitions(self, items):
-        repetitions = next(item for item in items if isinstance(item, int))
-        return ("execution_repetitions", repetitions)
+        return ("execution_repetitions", items[1])
 
     def measure_overhead(self, items):
         return ("measure_overhead", items[1])
 
     def measurement_repetitions(self, items):
-        repetitions = next(item for item in items if isinstance(item, int))
-        return ("measurement_repetitions", repetitions)
+        return ("measurement_repetitions", items[1])
 
     def timeout(self, items):
         return ("timeout_ms", int(items[1]))
@@ -159,27 +153,30 @@ class RunnerConfigTransformer(Transformer):
         return list(items)
 
     def functions(self, items):
-        lists = [item for item in items if isinstance(item, list)]
-        return ("functions", lists[0] if lists else [])
+        return ("functions", items[1] if len(items) == 3 else [])
 
     def test(self, items):
-        # Drop the "key:" tokens and newlines; what remains is the four
-        # mandatory values in grammar order followed by (key, value) options.
-        values = [
-            item for item in items
-            if not str(item).endswith(":") and str(item) != "\n"
-        ]
-        optional = dict(item for item in values[4:] if isinstance(item, tuple))
+        required = []
+        optional = {}
+        for item in items:
+            if isinstance(item, Token):
+                continue  # Untransformed tokens are field labels and newlines.
+            if isinstance(item, tuple):
+                key, value = item
+                optional[key] = value
+            else:
+                required.append(item)
+        name, programs, data_protection, control_flow_protection = required
 
         return RunnerTest(
-            name=values[0],
-            programs=values[1],
-            data_protection=values[2],
-            control_flow_protection=values[3],
+            name=name,
+            programs=programs,
+            data_protection=data_protection,
+            control_flow_protection=control_flow_protection,
             compiler_flags=optional.get("compiler_flags", []),
             execution_repetitions=optional.get("execution_repetitions", 1),
             measure_overhead=optional.get("measure_overhead", True),
-            measurement_repetitions=optional.get("measurement_repetitions", None),
+            measurement_repetitions=optional.get("measurement_repetitions"),
             functions=optional.get("functions", [TargetFunction(name="main")]),
             injection=optional.get("injection", RegisterInjection()),
             timeout_ms=optional.get("timeout_ms", DEFAULT_TIMEOUT_MS),
@@ -190,10 +187,7 @@ class RunnerConfigTransformer(Transformer):
 
 
 def parse_runner_config(config_path: str | Path) -> Campaign:
-    """Parse a campaign configuration file into a typed Campaign object.
-
-    Relative program paths are resolved against the configuration's directory.
-    """
+    """Resolve relative program paths against the configuration's directory."""
     grammar = Path(__file__).with_name("grammar.lark").read_text(encoding="utf-8")
     parser = Lark(grammar, start="campaign", parser="lalr")
 
@@ -201,16 +195,13 @@ def parse_runner_config(config_path: str | Path) -> Campaign:
     tree = parser.parse(config_path.read_text(encoding="utf-8"))
     campaign = cast(Campaign, RunnerConfigTransformer().transform(tree))
 
-    runs = [
-        replace(
-            run,
-            programs=[
-                _resolve_program_path(program, config_path.parent)
-                for program in run.programs
-            ],
-        )
-        for run in campaign.runs
-    ]
+    runs = []
+    for run in campaign.runs:
+        programs = [
+            _resolve_program_path(program, config_path.parent)
+            for program in run.programs
+        ]
+        runs.append(replace(run, programs=programs))
     return Campaign(runs=runs)
 
 

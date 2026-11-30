@@ -43,8 +43,6 @@ PATH_OPTIONS = {"-I", "-L", "-include", "-iquote", "-isystem", "--sysroot"}
 
 
 class ProgramRunner(ABC):
-    """Build, execute, and inspect a program with a configured toolchain."""
-
     def __init__(
         self,
         environment: Environment,
@@ -66,7 +64,6 @@ class ProgramRunner(ABC):
         programs: list[str],
         compiler_flags: list[str] | None = None,
     ):
-        """Compile ``programs`` and keep the resulting binary available."""
         sources = self._source_files(programs)
         self.src = str(sources[0])
         self.cleanup()
@@ -98,7 +95,6 @@ class ProgramRunner(ABC):
         measure_overhead: bool = True,
         var_lengths: dict[str, str] | None = None,
     ):
-        """Execute an already compiled binary and collect its observable state."""
         if self._build_dir is None or not Path(self.exe).is_file():
             raise RuntimeError("The program must be compiled before it can be executed.")
         if measure_overhead and (type(measurement_repetitions) is not int or measurement_repetitions < 1):
@@ -144,13 +140,12 @@ class ProgramRunner(ABC):
             "binary_size_bytes": self.size,
         }
 
-        snapshots = {
-            function_name: self._debug_snapshot(args, variables_to_check, function_name)
-            for function_name in dict.fromkeys(functions_to_check or ["main"])
-        }
+        snapshots = {}
         variables = {}
         registers = {}
-        for snapshot in snapshots.values():
+        for function_name in dict.fromkeys(functions_to_check or ["main"]):
+            snapshot = self._debug_snapshot(args, variables_to_check, function_name)
+            snapshots[function_name] = snapshot
             variables.update(snapshot["variables"])
             registers.update(snapshot["registers"])
         self.results.update(
@@ -173,7 +168,6 @@ class ProgramRunner(ABC):
         measure_overhead: bool = True,
         var_lengths: dict[str, str] | None = None,
     ):
-        """Compile and execute a program, cleaning temporary artifacts afterwards."""
         try:
             self.compile(programs, compiler_flags)
             return self.execute(
@@ -188,17 +182,20 @@ class ProgramRunner(ABC):
             self.cleanup()
 
     def cleanup(self):
-        """Release the temporary build directory, if present."""
         if self._build_dir is not None:
             self._build_dir.cleanup()
             self._build_dir = None
 
     @abstractmethod
     def _compile(self, sources: list[Path], compiler_flags: list[str]):
-        """Compile ``sources`` and emit the executable at ``self.exe``."""
+        """Write the executable to self.exe."""
 
     def _source_files(self, programs: list[str]):
-        sources = [Path(program) for program in programs if Path(program).suffix in {".c", ".cpp"}]
+        sources = []
+        for program in programs:
+            path = Path(program)
+            if path.suffix in {".c", ".cpp"}:
+                sources.append(path)
         if not sources:
             raise ValueError("A run must contain at least one C or C++ source file.")
         missing = [str(source) for source in sources if not source.is_file()]
@@ -212,7 +209,6 @@ class ProgramRunner(ABC):
         variables_to_check: list[str] | None = None,
         target_function: str = "main",
     ):
-        """Stop at the end of ``target_function`` and read its variables and registers."""
         target_function = self._debug_function_name(target_function)
         errors = []
         for debugger in self._debuggers():
@@ -307,8 +303,6 @@ class ProgramRunner(ABC):
 
 
 class OracleRunner(ProgramRunner):
-    """Runs the unprotected reference program with the vanilla compiler."""
-
     def _compile(
         self,
         sources: list[Path],
@@ -335,8 +329,6 @@ class OracleRunner(ProgramRunner):
 
 
 class AspisRunner(ProgramRunner):
-    """Runs the protected program built through the ASPIS toolchain."""
-
     def __init__(
         self,
         environment: Environment,
@@ -371,7 +363,6 @@ class AspisRunner(ProgramRunner):
         command.extend(self.environment.aspis_flags)
         command.extend(str(source.resolve()) for source in sources)
 
-        # Link the default fault handlers so the user doesn't have to write them.
         handlers_path = Path(__file__).parent / "aspis_handlers.c"
         if handlers_path.is_file():
             command.append(str(handlers_path.resolve()))
@@ -391,11 +382,7 @@ class AspisRunner(ProgramRunner):
             raise RuntimeError(f"ASPIS compilation failed:\n{details}")
 
     def _compiler_flags_for_build_dir(self, compiler_flags: list[str]):
-        """Keep relative compiler paths relative to the campaign directory.
-
-        ASPIS runs inside its temporary build directory, so path arguments
-        (``-I dir``, ``-Idir``, ``--sysroot=dir``, ...) are made absolute.
-        """
+        # ASPIS runs in a temporary directory. Resolve paths from the campaign's cwd.
         normalized = []
         remaining = iter(compiler_flags)
         for flag in remaining:
@@ -440,10 +427,7 @@ class CampaignRun:
         self.results: list[dict] = []
 
     def run_campaign(self, args: list[str] | None = None, progress=None):
-        """Run every test of the campaign, writing the log and a JSON summary.
-
-        ``progress``, when given, is called with a dict describing each phase.
-        """
+        """Call progress with a dictionary describing each phase when provided."""
         self.log = []
         self.results = []
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -503,19 +487,21 @@ class CampaignRun:
         self, run, run_args, entry_source, report,
         oracle_cache, aspis_cache, owned_runners,
     ):
-        """Build and run Oracle and ASPIS, inject faults, and record the results."""
         if all(Path(p).suffix.lower() == ".rs" for p in run.programs):
             raise ValueError("Configuration: Rust symbol selection is supported, but this runner requires a C/C++ compilation toolchain.")
+
+        functions_to_check = []
+        vars_to_check = []
+        var_lengths = {}
         for target in run.functions:
             if IDENTIFIER.fullmatch(target.name) is None:
                 raise ValueError(f"Invalid debugger function name: {target.name}")
+            functions_to_check.append(target.name)
+            for variable in target.variables:
+                vars_to_check.append(variable.name)
+                if variable.length:
+                    var_lengths[variable.name] = str(variable.length)
 
-        vars_to_check = [var.name for tf in run.functions for var in tf.variables]
-        var_lengths = {
-            var.name: str(var.length)
-            for tf in run.functions for var in tf.variables if var.length
-        }
-        functions_to_check = [tf.name for tf in run.functions]
         if not run.measure_overhead:
             measurement_repetitions = 1
         elif run.measurement_repetitions is not None:
@@ -604,7 +590,6 @@ class CampaignRun:
         self, label, cache, key, owned_runners, run, report,
         create_runner, execute_args, execute_kwargs,
     ):
-        """Return ``(runner, results)``, reusing a cached runner when possible."""
         if key in cache:
             runner = cache[key]
             report(f"{label} execution loaded from cache")
@@ -620,23 +605,17 @@ class CampaignRun:
         return runner, results
 
     def _run_injector(self, injector, run, run_args, target_function, report):
-        """Run ``run.execution_repetitions`` injections concurrently.
-
-        Debugger startup/profiling can fail transiently under a highly
-        concurrent campaign, so failed attempts are retried (up to as many
-        extra attempts as repetitions) to always reach the configured sample
-        size. A debugger that fails *during* an injection is not retried.
-        """
         wanted = run.execution_repetitions
         results = []
         failures = []
 
-        def record(result):
+        def record(result, label):
             if result.event == TerminationEvent.INTERNAL_ERROR:
                 detail = (result.state.error or result.state.stderr
                           or result.state.debugger_output[-500:])
                 raise RuntimeError(f"Debugger failed during injection: {detail}")
             results.append(result)
+            self.log.append(f"{label}: {result}")
 
         def show_progress(label):
             report(f"{label}: {target_function.name} · "
@@ -648,21 +627,18 @@ class CampaignRun:
             futures = [executor.submit(injector.run, run_args) for _ in range(wanted)]
             for future in concurrent.futures.as_completed(futures):
                 try:
-                    result = future.result()
-                    record(result)
-                    self.log.append(f"Injection result: {result}")
+                    record(future.result(), "Injection result")
                 except Exception as error:
                     failures.append(error)
                 show_progress("Fault injection")
 
-        retry_budget = wanted
-        while len(results) < wanted and retry_budget > 0:
-            retry_budget -= 1
+        # Retry debugger failures serially to recover the configured sample size.
+        for _ in range(wanted):
+            if len(results) == wanted:
+                break
             show_progress("Retrying injection")
             try:
-                result = injector.run(run_args)
-                record(result)
-                self.log.append(f"Injection retry result: {result}")
+                record(injector.run(run_args), "Injection retry result")
             except Exception as error:
                 failures.append(error)
             show_progress("Fault injection")
@@ -679,11 +655,6 @@ class CampaignRun:
         return results
 
     def _classify_injections(self, injections, oracle_results: dict):
-        """Count the outcome of each ``(result, target_function)`` injection.
-
-        A run that returns normally is an SDC when its output differs from the
-        Oracle, latent when only a selected variable differs, masked otherwise.
-        """
         summary = {
             "total": len(injections),
             "masked": 0,
@@ -710,24 +681,27 @@ class CampaignRun:
                 continue
 
             state = result.state
-            oracle_vars = oracle_results.get("snapshots", {}).get(
-                function.name, oracle_results
-            ).get("variables", {})
-            output_differs = (
+            if (
                 state.stdout != oracle_results.get("stdout", "")
                 or state.stderr != oracle_results.get("stderr", "")
-            )
-            state_differs = any(
-                self._values_differ(
-                    str(state.variables.get(variable.name, "")),
-                    str(oracle_vars.get(variable.name, "")),
-                )
-                for variable in function.variables
-            )
-            if output_differs:
+            ):
                 summary["sdc"] += 1
                 summary["sdc_states"].append({**asdict(state), "function": function.name})
-            elif state_differs:
+                continue
+
+            oracle_snapshot = oracle_results.get("snapshots", {}).get(
+                function.name, oracle_results
+            )
+            oracle_vars = oracle_snapshot.get("variables", {})
+            state_differs = False
+            for variable in function.variables:
+                injected = str(state.variables.get(variable.name, ""))
+                expected = str(oracle_vars.get(variable.name, ""))
+                if self._values_differ(injected, expected):
+                    state_differs = True
+                    break
+
+            if state_differs:
                 summary["latent"] += 1
                 summary["latent_states"].append({**asdict(state), "function": function.name})
             else:
@@ -742,10 +716,12 @@ class CampaignRun:
         return not (HEX_ADDRESS.fullmatch(injected) and HEX_ADDRESS.fullmatch(expected))
 
     def _entry_source(self, programs: list[str]):
-        return next((program for program in programs if Path(program).suffix in {".c", ".cpp", ".rs"}), None)
+        for program in programs:
+            if Path(program).suffix in {".c", ".cpp", ".rs"}:
+                return program
+        return None
 
     def _args_from_values_file(self, source_file: str | Path):
-        """Read ``args[N] = value`` lines from the ``.values`` file next to the source."""
         values_path = Path(source_file).with_suffix(".values")
         if not values_path.is_file():
             return []

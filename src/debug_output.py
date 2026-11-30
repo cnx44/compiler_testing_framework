@@ -17,12 +17,11 @@ _REGISTER_LINE = re.compile(r"^\s*(\S+)\s+(?:=\s+)?(\S+)")
 
 
 def section(output: str, start: str, end: str | None = None) -> str | None:
-    """Return the text between ``start`` and ``end``, or None without ``start``."""
-    if start not in output:
+    _, marker, text = output.partition(start)
+    if not marker:
         return None
-    text = output.split(start, 1)[1]
-    if end is not None and end in text:
-        text = text.split(end, 1)[0]
+    if end is not None:
+        text = text.partition(end)[0]
     return text.strip()
 
 

@@ -1,9 +1,3 @@
-"""Utilities used by the interactive configuration editor.
-
-Keeping serialization outside the curses application makes it possible to test
-that the UI always writes a configuration accepted by :mod:`config_parser`.
-"""
-
 from __future__ import annotations
 
 import json
@@ -22,7 +16,6 @@ from src.config_parser import (
 
 
 def campaign_to_text(campaign: Campaign) -> str:
-    """Return the canonical configuration language representation of a campaign."""
     if not campaign.runs:
         raise ValueError("A configuration must contain at least one test.")
     return "\n".join(_test_to_lines(run) for run in campaign.runs) + "\n"
@@ -70,12 +63,14 @@ def injection_text(injection: RegisterInjection | MemoryInjection | GlobalInject
 
 
 def function_text(function: TargetFunction) -> str:
-    """Render ``main`` or ``main(x, @G, buf:4)``."""
     if not function.variables:
         return function.name
-    variables = ", ".join(
-        ("@" if variable.is_global else "") + variable.name
-        + ("" if variable.length is None else f":{variable.length}")
-        for variable in function.variables
-    )
-    return f"{function.name}({variables})"
+    variables = []
+    for variable in function.variables:
+        text = variable.name
+        if variable.is_global:
+            text = "@" + text
+        if variable.length is not None:
+            text += f":{variable.length}"
+        variables.append(text)
+    return f"{function.name}({', '.join(variables)})"

@@ -32,7 +32,6 @@ SIGNAL_MARKERS = (
 
 
 class BaseInjector(ABC):
-
     @staticmethod
     def create_for_target(
         injection: RegisterInjection | MemoryInjection | GlobalInjection,
@@ -43,11 +42,7 @@ class BaseInjector(ABC):
         debugger: str | None = None,
         timeout_ms: int = DEFAULT_TIMEOUT_MS,
     ) -> list["BaseInjector"]:
-        """Build the injectors required by one configured target function.
-
-        Memory and global injection create one injector per selected variable,
-        or a single untargeted injector when no variable of that kind is set.
-        """
+        """Use an untargeted memory or global injector when no matching variable is selected."""
         common_args = (env, target_bin, target_src, target_function.name)
         common_kwargs = {"debugger": debugger, "timeout_ms": timeout_ms}
         lengths = {v.name: v.length for v in target_function.variables if v.length}
@@ -68,18 +63,21 @@ class BaseInjector(ABC):
                 )
             ]
         if isinstance(injection, MemoryInjection):
-            local_vars = [v for v in target_function.variables if not v.is_global]
-            if not local_vars:
-                return [MemoryInjector(*common_args, **common_kwargs)]
-            return [
-                MemoryInjector(
-                    *common_args,
-                    payload_ptr=variable.name,
-                    length_var=str(variable.length) if variable.length else "",
-                    **common_kwargs,
+            injectors = []
+            for variable in target_function.variables:
+                if variable.is_global:
+                    continue
+                injectors.append(
+                    MemoryInjector(
+                        *common_args,
+                        payload_ptr=variable.name,
+                        length_var=str(variable.length) if variable.length else "",
+                        **common_kwargs,
+                    )
                 )
-                for variable in local_vars
-            ]
+            if not injectors:
+                injectors.append(MemoryInjector(*common_args, **common_kwargs))
+            return injectors
         if isinstance(injection, GlobalInjection):
             global_vars = [v for v in target_function.variables if v.is_global]
             if not global_vars:
@@ -121,15 +119,14 @@ class BaseInjector(ABC):
 
     @abstractmethod
     def setup(self) -> dict:
-        """Returns a dictionary of environment variables required for the injection."""
+        """Return the environment variables for the GDB script."""
 
     @property
     @abstractmethod
     def gdb_script(self) -> str:
-        """Returns the specific GDB Python script path to execute."""
+        pass
 
     def _debugger(self) -> str | None:
-        """Return the configured debugger if it can be found, otherwise None."""
         debugger = self.debugger if self.debugger is not None else self.env.gdb_executable
         if debugger and shutil.which(str(debugger)):
             return str(debugger)
@@ -157,7 +154,6 @@ class BaseInjector(ABC):
         return process.returncode != 0 or any(error in output for error in startup_errors)
 
     def profile_target(self) -> dict:
-        """Runs the profiling script and extracts steps and valid registers."""
         debugger = self._debugger()
         if debugger is None:
             raise RuntimeError("Target profiling failed:\ngdb is not installed.")
@@ -197,15 +193,15 @@ class BaseInjector(ABC):
         raise RuntimeError(f"Target profiling failed:\n{debugger}: {details}")
 
     def run(self, args: list[str] | None = None) -> ExecutionResult:
-        """Executes a single injection and extracts the final execution state."""
         args = args or []
         run_env = os.environ.copy()
 
+        setup_args = tuple(args)
         with self._setup_lock:
-            if self._setup_cache is None or self._setup_args != tuple(args):
+            if self._setup_cache is None or self._setup_args != setup_args:
                 self._profile_args = list(args)
                 self._setup_cache = self.setup()
-                self._setup_args = tuple(args)
+                self._setup_args = setup_args
             run_env.update(self._setup_cache)
 
         debugger = self._debugger()
@@ -273,13 +269,11 @@ class BaseInjector(ABC):
         return output.decode() if isinstance(output, bytes) else output
 
     def _extract_state(self, stdout: str, stderr: str, inferior_out: Path) -> ExecutionState:
-        """Parses the GDB output to extract variables and registers into a typed state."""
+        program_output = ""
+        if inferior_out.exists():
+            program_output = inferior_out.read_text(encoding="utf-8", errors="replace").strip()
         state = ExecutionState(
-            stdout=(
-                inferior_out.read_text(encoding="utf-8", errors="replace").strip()
-                if inferior_out.exists()
-                else ""
-            ),
+            stdout=program_output,
             stderr=stderr,
             debugger_output=stdout,
         )
@@ -419,8 +413,6 @@ class GlobalInjector(BaseInjector):
 
 
 class NormalExecution(BaseInjector):
-    """Executes the target natively without injecting a fault, capturing the baseline state."""
-
     @property
     def gdb_script(self) -> str:
         return str(self.base_dir / "extract_baseline_state.py")

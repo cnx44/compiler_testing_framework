@@ -1,5 +1,3 @@
-"""Replace generated text files without truncating an existing valid file."""
-
 import os
 import stat
 from pathlib import Path
