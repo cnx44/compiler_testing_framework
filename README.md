@@ -967,13 +967,6 @@ Un timeout durante un'esecuzione normale interrompe quel test e viene riportato
 come `ERROR` nel log. Un timeout durante un'injection produce invece un
 `TerminationEvent.TIMEOUT` e viene conteggiato separatamente dai crash.
 
-Gli script legacy sotto `src/gdb_scripts/misc/` non leggono il `.cfg`; usano la
-variabile d'ambiente `TIMEOUT_MS`, sempre con default `5000`:
-
-```shell
-TIMEOUT_MS=10000 src/gdb_scripts/misc/run_campaign.sh ./program reg
-```
-
 ## Errori comuni
 
 ### `undefined reference to acos`, `sqrt` o `pow`
@@ -1078,8 +1071,6 @@ dell'inferior, anche quando gli unit test sono verdi.
   funzioni con ritorni anticipati o line table insolite possono non raggiungerlo.
 - Poiché `aspis_handlers.c` viene collegato automaticamente, un programma che
   definisce gli stessi handler può produrre simboli duplicati al link.
-- Gli script in `src/gdb_scripts/misc/` sono una pipeline legacy separata dalla
-  TUI e dalla grammatica principale.
 
 ## Come estendere il progetto
 
