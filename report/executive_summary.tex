@@ -287,7 +287,11 @@ Allows to edit and delete single test cases in config files. Follows same princi
 Select one or more campaigns named \texttt{\textless name\textgreater.cfg} to be run. Compilation and injection (especially if \textless execution\_repetitions\textgreater \ is high) can take a while.
 
 
-Inside a campaign, identical builds are reused: the Oracle is compiled once for tests with the same sources, flags and arguments, and the ASPIS binary once per protection combination. Tests that differ only in the injection type therefore do not recompile.
+\addtext{Within a campaign, the runner caches each compiled binary together with its fault-free execution results, including measurements and snapshots.
+Reuse requires matching sources, compiler flags, program arguments, timeout, measurement settings, and the functions, variables, and array lengths requested for the snapshots.
+For example, \texttt{main(arr:5)} and \texttt{main(arr:10)} require separate snapshots.
+ASPIS runs must also use the same protection modes.
+Tests that differ only in the injection type can reuse both binaries and their fault-free results.}
 
 If a test fails (compilation error, missing function, timeout of the fault-free execution, ...), the error is written in the log and the campaign continues with the next test.
 
@@ -437,7 +441,7 @@ The GDB scripts use the GDB Python API, and \texttt{ProgramRunner} accepts only 
     \item \addtext{C++ campaigns targeting \texttt{main} have been run on programs with classes, namespaces, templates, the standard library and more than one source file. The Oracle is compiled with \texttt{clang}, which does not link the C++ standard library: a program that uses it needs \texttt{-lstdc++} in \texttt{compiler\_flags}.} Rust sources are accepted by the parser and by the symbol browser, but a Rust-only test is rejected.
     \item \addtext{A target other than \texttt{main} gives wrong counters, in C and in C++. GDB ends the process at the end of the target function, so the output printed later is missing and every run that returns is counted as an SDC, even when the state matches the Oracle.}
     \item \addtext{C++ target functions are limited. A name with a scope (\texttt{calc::twice}) is rejected by the parser. Methods, namespace members and templates are rejected at the snapshot, because \texttt{get\_end\_line()} does not find them with the short name or with the mangled name. For an overloaded function GDB picks the overload.}
-    \item \addtext{A function written on one source line gets 0 profiled steps, and its register injections stop the campaign, unless it is \texttt{main}.}
+    \item \addtext{For short functions, including \texttt{main}, the profiler can return zero injectable steps. When this happens, register, memory, and global injection attempts fail before the bit flip.}
     \item \addtext{If the highest DWARF line of a function belongs only to exception handling code, the breakpoint is not reached and the snapshot fails. This happens with a \texttt{main} that contains \texttt{try}/\texttt{catch}. The same \texttt{try}/\texttt{catch} in a function called by \texttt{main} works.}
     \item \addtext{With EDDI and FDSC, a \texttt{main} that reads \texttt{argv[1]} and passes it to \texttt{atoi} does not compile: \texttt{opt} stops with ``Load operand must be a pointer''. With SEDDI it compiles, but the binary stops with ``Data corruption detected'' without any injection.}
     \item \addtext{GDB loads the \texttt{.gdbinit} of the user. With pwndbg the values are printed in a different format and the counters change: the same campaign gave 30 Masked with pwndbg and 30 Latent without it. Campaigns must run with a GDB that does not load it.}
