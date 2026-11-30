@@ -19,8 +19,7 @@ def inject_diagnostic_memory():
     length_var = os.environ.get("LENGTH_VAR", "")
 
     if not target_func or not max_steps_env:
-        print("[!] Missing Environment Variables")
-        return
+        raise RuntimeError("Missing TARGET_FUNC or MAX_STEPS.")
 
     max_steps = int(max_steps_env)
     data_type_size = 4
@@ -133,8 +132,7 @@ def inject_diagnostic_memory():
                 target_address = rsp_val
                 strategy_used = "RSP Direct"
         except Exception as e:
-            print(f"[DIAG] Fallback failed: {e}")
-            return
+            raise RuntimeError(f"No stack address to inject into: {e}")
 
     print(f"[DIAG] Final Injection Target: {hex(target_address)} (Strategy: {strategy_used})")
 

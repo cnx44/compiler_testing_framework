@@ -25,12 +25,10 @@ def inject_smart_register():
         data_only_mode = os.environ.get("DATA_ONLY_MODE", "0")
 
         if not target_func or not max_steps_env:
-            print("\n[INJECTOR ERROR] Missing step or function environment variables.\n")
-            return
+            raise RuntimeError("Missing TARGET_FUNC or MAX_STEPS.")
 
         if not target_regs_env:
-            print("\n[INJECTOR ERROR] No target registers provided by the profiler. Aborting.\n")
-            return
+            raise RuntimeError("No target registers provided by the profiler.")
 
         max_steps = int(max_steps_env)
         profiled_regs = target_regs_env.split(",")

@@ -58,6 +58,16 @@ class BaseInjectorTest(unittest.TestCase):
         self.assertEqual(run_process.call_args.kwargs["env"]["TARGET_FUNC"], "target")
         self.assertEqual(run_process.call_args.kwargs["timeout"], 5)
 
+    @patch("src.injector.shutil.which", return_value="gdb")
+    @patch("src.injector.subprocess.run")
+    def test_profile_target_rejects_functions_without_steps(self, run_process, _which):
+        run_process.return_value = subprocess.CompletedProcess(
+            [], 0, "PROFILED_STEPS=0\nPROFILED_REGS=rax\n", ""
+        )
+        injector = self._injector(__file__)
+        with self.assertRaisesRegex(RuntimeError, "no instruction to inject into"):
+            injector.profile_target()
+
     @patch("src.injector.subprocess.run")
     def test_profile_target_uses_and_reports_configured_timeout(self, run_process):
         run_process.side_effect = subprocess.TimeoutExpired(["gdb"], 1.25)
@@ -133,6 +143,9 @@ rax 0x4
         cases = [
             ("normal", "", 0, TerminationEvent.RETURNED),
             ("", "debugger failed", 1, TerminationEvent.INTERNAL_ERROR),
+            # A GDB script that gives up must be retried, not compared as a return.
+            ("[FATAL] Uncaught Exception in global injection: no globals", "", 0,
+             TerminationEvent.INTERNAL_ERROR),
             ("Data corruption detected", "", 1, TerminationEvent.ASPIS_DATA),
             ("", "Control-flow signature mismatch", 1, TerminationEvent.ASPIS_CF),
             ("DATA_CORRUPTION_DETECTED", "", 0, TerminationEvent.ASPIS_DATA),

@@ -55,8 +55,7 @@ def inject_global():
     target_global = os.environ.get("TARGET_GLOBAL", "").strip()
 
     if not target_func or not max_steps_env:
-        print("[!] Missing Environment Variables")
-        return
+        raise RuntimeError("Missing TARGET_FUNC or MAX_STEPS.")
 
     max_steps = int(max_steps_env)
     
@@ -67,8 +66,7 @@ def inject_global():
     if not target_global:
         candidates = get_all_globals()
         if not candidates:
-            print("[DIAG] No global variables found to inject.")
-            return
+            raise RuntimeError("No global variables found to inject.")
 
     start_at_function(target_func)
 
@@ -94,12 +92,10 @@ def inject_global():
         target_addr = int(val.address)
         data_type_size = int(val.type.sizeof)
     except Exception as e:
-        print(f"[DIAG] Failed to evaluate target '{var_name}': {e}")
-        return
+        raise RuntimeError(f"Failed to evaluate target '{var_name}': {e}")
 
-    if target_addr is None or target_addr == 0:
-        print("[DIAG] Target address is invalid.")
-        return
+    if not target_addr:
+        raise RuntimeError(f"Invalid address for target '{var_name}'.")
 
     print(f"[DIAG] Final Injection Target: {hex(target_addr)} (Size: {data_type_size} bytes, Strategy: {strategy_used})")
 

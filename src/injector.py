@@ -187,12 +187,16 @@ class BaseInjector(ABC):
                 profile_data["TARGET_REGS"] = line.split("=", 1)[1]
 
         if (
-            not self._debugger_failed_to_start(result)
-            and profile_data.get("MAX_STEPS", "").isdigit()
+            self._debugger_failed_to_start(result)
+            or not profile_data.get("MAX_STEPS", "").isdigit()
         ):
-            return profile_data
-        details = result.stderr.strip() or result.stdout.strip()
-        raise RuntimeError(f"Target profiling failed:\n{debugger}: {details}")
+            details = result.stderr.strip() or result.stdout.strip()
+            raise RuntimeError(f"Target profiling failed:\n{debugger}: {details}")
+        if int(profile_data["MAX_STEPS"]) < 1:
+            raise RuntimeError(
+                f"Target profiling failed: '{self.target_func}' has no instruction to inject into."
+            )
+        return profile_data
 
     def run(self, args: list[str] | None = None) -> ExecutionResult:
         args = args or []
