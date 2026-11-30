@@ -56,6 +56,34 @@ class CampaignRegressionTests(unittest.TestCase):
         oracle_runner.execute.assert_called_once_with([], [], 7, ["main"], measure_overhead=True)
         self.assertEqual(len(runner.results), 2)
 
+    def test_cache_keeps_snapshots_for_different_array_lengths_separate(self):
+        runs = []
+        for length in (2, 4):
+            functions = [TargetFunction("main", [TargetVariable("buffer", length)])]
+            runs.append(replace(self.case, name=f"length-{length}", functions=functions))
+
+        def runner_with_array(*args, **kwargs):
+            runner = self.mock_runner()
+
+            def execute(*args, var_lengths, **kwargs):
+                length = int(var_lengths["buffer"])
+                value = "{" + ", ".join(["1", "2", "3", "4"][:length]) + "}"
+                runner.results = dict(self.results, variables={"buffer": value})
+                return runner.results
+
+            runner.execute.side_effect = execute
+            return runner
+
+        with (patch("src.campaign_runner.OracleRunner", side_effect=runner_with_array),
+              patch("src.campaign_runner.AspisRunner", side_effect=runner_with_array),
+              patch("src.campaign_runner.BaseInjector.create_for_target", return_value=[])):
+            campaign = self.runner(runs)
+            campaign.run_campaign()
+
+        for variant in ("oracle", "aspis"):
+            values = [result[variant]["variables"]["buffer"] for result in campaign.results]
+            self.assertEqual(values, ["{1, 2}", "{1, 2, 3, 4}"])
+
     def test_failed_snapshot_releases_runner_and_does_not_poison_cache(self):
         failed = self.mock_runner()
         failed.execute.side_effect = RuntimeError("snapshot failure")

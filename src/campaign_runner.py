@@ -533,6 +533,7 @@ class CampaignRun:
             tuple(run.compiler_flags),
             tuple(run_args),
             tuple(vars_to_check),
+            tuple(var_lengths.items()),
             tuple(functions_to_check),
             run.measure_overhead,
             measurement_repetitions,
