@@ -632,9 +632,11 @@ totale = execution_repetitions × somma_delle_variabili_di_ogni_funzione
 ```
 
 Le ripetizioni dello stesso injector vengono avviate in modo concorrente tramite un
-`ThreadPoolExecutor`. Un'eccezione dell'injector viene registrata come
-`Injection error` e non entra nel totale classificato; il totale JSON è quindi
-il numero di `ExecutionResult` effettivamente raccolti.
+`ThreadPoolExecutor`. Un tentativo che termina con `INTERNAL_ERROR` o con
+un'eccezione dell'injector non entra nel totale classificato: viene ripetuto in
+serie, fino a `execution_repetitions` volte in tutto, per raggiungere il numero
+di injection configurato. Se non basta, il test termina con l'errore
+`Injection campaign incomplete`.
 
 ## Uso della TUI
 
@@ -896,7 +898,7 @@ Prima viene determinato l'evento del processo:
 | `CRASHED` | GDB riporta un segnale, per esempio SIGSEGV o SIGILL. | Crash. |
 | `ASPIS_DATA` | È comparsa la stringa dell'handler di corruzione dati. | ASPIS Data. |
 | `ASPIS_CF` | È comparsa la stringa dell'handler di control-flow mismatch. | ASPIS CF. |
-| `INTERNAL_ERROR` | Lo script debugger ha prodotto un errore fatale o non ha estratto lo stato. | Attualmente contato come Crash. |
+| `INTERNAL_ERROR` | Lo script debugger ha prodotto un errore fatale o non ha estratto lo stato. | Nessuna: il tentativo viene ripetuto e non entra nei contatori. |
 
 Un risultato `RETURNED` viene poi classificato così, in questo ordine:
 
@@ -1076,7 +1078,8 @@ dell'inferior, anche quando gli unit test sono verdi.
   alternanza, quindi risentono del rumore di sistema.
 - La classificazione Latent confronta solo le variabili indicate nella
   configurazione; i registri sono informativi.
-- `INTERNAL_ERROR` è attualmente aggregato ai crash nel riepilogo.
+- Un `INTERNAL_ERROR` viene ripetuto e non entra nei contatori: se l'errore
+  dipende dallo stato iniettato, quei casi spariscono dal campione.
 - Un timeout di compilazione non è configurabile.
 - L'inferenza memory/global dipende da DWARF, ABI e capacità del debugger; non
   tutte le architetture o forme di dato sono equivalenti.
