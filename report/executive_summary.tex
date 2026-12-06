@@ -175,6 +175,7 @@ The source code is in \texttt{src/}, the tests in \texttt{test/} and example pro
 
 A virtual environment is needed to use the framework and run tests:
 \begin{lstlisting}[language=bash]
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 \end{lstlisting}
@@ -200,9 +201,9 @@ This first step is mandatory to set up the toolchain and use the framework corre
     \item \textbf{ASPIS script:} path to the \texttt{aspis.sh} executable.
     \item \textbf{LLVM bin directory:} folder containing the LLVM binaries.
     \item \textbf{Oracle compiler:} the C compiler used for the unprotected binary. \begin{changed}Default: \texttt{clang} of the LLVM bin directory. A different version would change the measured overhead.\end{changed}
-    \item \textbf{Additional ASPIS flags:} options passed to \texttt{aspis.sh} for every test (ex: \texttt{--no-cleanup --coarse-grained}). They are different from the compiler flags of a single test.
+    \item \textbf{Additional ASPIS flags:} options passed to \texttt{aspis.sh} for every test (ex: \texttt{-{}-no-cleanup -{}-coarse-grained}). They are different from the compiler flags of a single test.
 \end{itemize}
-The settings are saved in \texttt{.aspis-tui.json} in the directory from which the TUI was started. They can also be given with the command line options \texttt{--aspis-path}, \texttt{--llvm-path}, \texttt{--compiler}, \texttt{--aspis-flags} or with the environment variables \texttt{ASPIS\_PATH}, \texttt{ASPIS\_LLVM\_PATH}, \texttt{ASPIS\_COMPILER}, \texttt{ASPIS\_FLAGS}; these take precedence over the saved file. GDB is taken from the \texttt{PATH}.
+The settings are saved in \texttt{.aspis-tui.json} in the directory from which the TUI was started. They can also be given with the command line options \texttt{-{}-aspis-path}, \texttt{-{}-llvm-path}, \texttt{-{}-compiler}, \texttt{-{}-aspis-flags} or with the environment variables \texttt{ASPIS\_PATH}, \texttt{ASPIS\_LLVM\_PATH}, \texttt{ASPIS\_COMPILER}, \texttt{ASPIS\_FLAGS}; these take precedence over the saved file. GDB is taken from the \texttt{PATH}.
 
 
 \subsection{Create Configuration}
@@ -383,7 +384,7 @@ For each test of the campaign, \texttt{CampaignRun.run\_campaign()}:
 The temporary directories are removed at the end of the campaign, also in case of errors.
 
 \subsection{Snapshots}
-The state is not taken at the exit of the process but at the end of the target function, while its frame is still alive. \texttt{gdb\_utils.py} puts a breakpoint at the function entry, finds the highest source line of the function in the DWARF line table, and continues to it (or to the return instruction, if the function is on a single line). There it prints the state in sections delimited by markers (e.g. \texttt{@@LOCALS@@}), which are parsed by \texttt{debug\_output.py}. The output of the program is redirected to a temporary file, so that it is not mixed with the output of GDB.
+The state is not taken at the exit of the process but at the end of the target function, while its frame is still alive. \texttt{gdb\_utils.py} puts a breakpoint at the function entry, finds the highest source line of the function in the DWARF line table, and continues to it (or to the return instruction, if the function is on a single line). There it prints the state in sections delimited by markers (e.g. \texttt{@@LOCALS@@}), which are parsed by \texttt{debug\_output.py}. \begin{changed}During the injections, the\end{changed} output of the program is redirected to a temporary file, so that it is not mixed with the output of GDB.
 
 \subsection{Injectors}
 \texttt{BaseInjector} contains everything that is common to the injection types: launch of GDB, timeout, reading of the output, extraction of the state and classification of the termination event. A subclass only defines:
@@ -396,7 +397,7 @@ Before the first injection, \texttt{setup()} runs \texttt{profile\_target.py}, w
 \begin{itemize}
     \item \texttt{inject\_registers.py}: one of the profiled registers, within its size. In data-only mode the stack pointer, frame pointer, program counter and argument registers are excluded (lists per architecture in \texttt{get\_arch\_config()}).
     \item \texttt{inject\_memory.py}: one random byte inside the target variable, whose address and size are taken from DWARF (with a fallback on the argument registers), or inside the stack frame between SP and FP if no variable is given.
-    \item \texttt{inject\_globals.py}: one bit of the target global, or of a random global of the first source found with \texttt{info variables}.
+    \item \texttt{inject\_globals.py}: one bit \begin{changed}within the first 8 bytes\end{changed} of the target global, or of a random global of the first source found with \texttt{info variables}.
 \end{itemize}
 \begin{changed}
 \texttt{create\_for\_target()} builds the injectors for one target function according to the injection type of the test:
@@ -437,7 +438,7 @@ The general rule is that \texttt{CampaignRun} does not know the concrete injecto
 \end{enumerate}
 
 \subsection{Add a protection mode}
-When ASPIS adds a new pass, add the value to \texttt{DataProtectionMode} or \texttt{ControlFlowMode} in \texttt{config\_ parser.py}, to \texttt{DATA\_PROTECTION} or \texttt{CONTROL\_FLOW} in \texttt{grammar.lark}, and the corresponding \texttt{aspis.sh} option to \texttt{ASPIS\_DATA\_FLAGS} or \texttt{ASPIS\_CONTROL\_FLAGS} in \texttt{campaign\_runner.py}. Add it also to \texttt{DATA\_MODES} or \texttt{CONTROL\_MODES} in \texttt{front\_end.py} to make it selectable in the TUI. Options that do not change the protection axis (e.g. \texttt{--coarse-grained}) do not need code changes: they go in the additional ASPIS flags of the toolchain.
+When ASPIS adds a new pass, add the value to \texttt{DataProtectionMode} or \texttt{ControlFlowMode} in \texttt{config\_ parser.py}, to \texttt{DATA\_PROTECTION} or \texttt{CONTROL\_FLOW} in \texttt{grammar.lark}, and the corresponding \texttt{aspis.sh} option to \texttt{ASPIS\_DATA\_FLAGS} or \texttt{ASPIS\_CONTROL\_FLAGS} in \texttt{campaign\_runner.py}. Add it also to \texttt{DATA\_MODES} or \texttt{CONTROL\_MODES} in \texttt{front\_end.py} to make it selectable in the TUI. Options that do not change the protection axis (e.g. \texttt{-{}-coarse-grained}) do not need code changes: they go in the additional ASPIS flags of the toolchain.
 
 \subsection{Add a termination event or outcome}
 If a new detection mechanism prints its own string, add the marker and the value of \texttt{TerminationEvent} in \texttt{injector.py} and \texttt{models.py}, the counter in \texttt{\_classify\_injections()}, and the label in \texttt{OUTCOME\_LABELS} and the key in \texttt{\_validate\_results()} in \texttt{front\_end.py}.
@@ -459,7 +460,7 @@ The GDB scripts use the GDB Python API, and \texttt{ProgramRunner} accepts only 
     \item A target other than \texttt{main} gives wrong counters, in C and in C++. GDB ends the process at the end of the target function, so the output printed later is missing and every run that returns is counted as an SDC, even when the state matches the Oracle. \remark{BUG!}{Va corretto secondo me, altrimenti scegleire funzioni target ha poco senso}
     \item C++ target functions are limited. A name with a scope (\texttt{calc::twice}) is rejected by the parser. Methods, namespace members and templates are rejected at the snapshot, because \texttt{get\_end\_line()} does not find them with the short name or with the mangled name. For an overloaded function GDB picks the overload.
     \item \begin{changed}A target function that contains a \texttt{try}/\texttt{catch} cannot be snapshotted. \remark{Clang assigns the highest DWARF line of the function to the exception handling code, which is not executed when no exception is thrown, so the breakpoint is never reached and the test ends with an error.}{potremmo omettere questa frase per alleggerire} Moving the \texttt{try}/\texttt{catch} into a separate function, which is not a target, avoids the problem.\end{changed}
-    \item With EDDI and FDSC, a \texttt{main} that reads \texttt{argv[1]} and passes it to \texttt{atoi} does not compile: \texttt{opt} stops with ``Load operand must be a pointer''. With SEDDI it compiles, but the binary stops with ``Data corruption detected'' without any injection.
+    \item \begin{changed}ASPIS does not handle \texttt{argv} in \texttt{main}: with EDDI the compilation fails (``Load operand must be a pointer''), with SEDDI and FDSC the binary fails before any injection. Program arguments can therefore be used only without data protection.\end{changed}
     \item The random choices (step, register, bit) do not use a saved seed, so a single injection cannot be reproduced.
     \item Oracle and ASPIS timings are taken in two sequential blocks, without warm-up.
     \item The end of a function is approximated with its highest DWARF line: functions with early returns may not reach it.
@@ -469,10 +470,7 @@ The GDB scripts use the GDB Python API, and \texttt{ProgramRunner} accepts only 
 
 
 \section{Examples of fault injection}
-\remark{WHOLE SECTION OUTDATED}{Sto fixando io}
-
-
-For each injection category (registers, memory, global), \remark{a baseline version of a C program and its protected counterpart (EDDI+CFCSS) are compared.}{numbers in this section come from the Oct 1 code, before the injection fixes: regenerate; ``baseline'' = ASPIS \texttt{none/none}, needs defining}
+For each injection category (registers, memory, global), a baseline version of a C program and its protected counterpart (EDDI+CFCSS) are compared.
 The target function is always \texttt{main} and no local/global variables were explicitly targeted.
 
 \subsection{Register injection}
@@ -502,13 +500,13 @@ int main() {
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
 FAULT INJECTION RESULTS
   Total injections          : 100
-  Masked                    : 49 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 21 
-  Timeouts (Infinite loop)  : 0 
-  Crashes (HW, Segfault)    : 30 
-  ASPIS Data (Detected)     : 0 
-  ASPIS CF (Detected)       : 0 
+  Masked                    : 54 
+  Latent                    : 0 
+  SDC                       : 16 
+  Timeouts                  : 0 
+  Crashes                   : 30 
+  ASPIS Data                : 0 
+  ASPIS CF                  : 0 
 \end{lstlisting}
 \end{minipage}
 \hfill
@@ -517,22 +515,22 @@ FAULT INJECTION RESULTS
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
 FAULT INJECTION RESULTS
   Total injections          : 100
-  Masked                    : 73 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 27 
-  Timeouts (Infinite loop)  : 0 
-  Crashes (HW, Segfault)    : 0 
-  ASPIS Data (Detected)     : 0 
-  ASPIS CF (Detected)       : 0 
+  Masked                    : 71 
+  Latent                    : 0 
+  SDC                       : 29 
+  Timeouts                  : 0 
+  Crashes                   : 0 
+  ASPIS Data                : 0 
+  ASPIS CF                  : 0 
 \end{lstlisting}
 \end{minipage}
 
 \vspace{0.3cm}
 \textbf{Comment:}\\
-Fault injection is behaving exactly as expected:
+Fault injection is behaving as expected:
 \begin{itemize}
     \item high SDCs due to the binary being unprotected.
-    \item high crashes in "all registers" injection, mitigated in "data-only registers" injection. This is due to the fact that "data-only" injection does not target structural registers like rsp, rbp, rip
+    \item all the crashes in "all registers" injection come from structural registers (rip, rsp, rbp). "Data-only" injection does not target them, so it causes no crashes.
     \item high masked outputs. This happens when the target register is unused or is overwritten by the program.
 \end{itemize}
 
@@ -543,13 +541,13 @@ Fault injection is behaving exactly as expected:
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
 FAULT INJECTION RESULTS
   Total injections          : 100
-  Masked                    : 66 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 2 
-  Timeouts (Infinite loop)  : 10 
-  Crashes (HW, Segfault)    : 8 
-  ASPIS Data (Detected)     : 9 
-  ASPIS CF (Detected)       : 5 
+  Masked                    : 71 
+  Latent                    : 0 
+  SDC                       : 0 
+  Timeouts                  : 0 
+  Crashes                   : 13 
+  ASPIS Data                : 10 
+  ASPIS CF                  : 6 
 \end{lstlisting}
 \end{minipage}
 \hfill
@@ -558,24 +556,25 @@ FAULT INJECTION RESULTS
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
 FAULT INJECTION RESULTS
   Total injections          : 100
-  Masked                    : 81 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 0 
-  Timeouts (Infinite loop)  : 0 
-  Crashes (HW, Segfault)    : 0 
-  ASPIS Data (Detected)     : 17 
-  ASPIS CF (Detected)       : 2 
+  Masked                    : 82 
+  Latent                    : 0 
+  SDC                       : 0 
+  Timeouts                  : 0 
+  Crashes                   : 0 
+  ASPIS Data                : 12 
+  ASPIS CF                  : 6 
 \end{lstlisting}
 \end{minipage}
 
+
 \vspace{0.3cm}
 \textbf{Comment:}\\
-Fault injection here gives interesting edge cases:
+The protection is behaving as expected:
 \begin{itemize}
-    \item 2 SDCs managed to slip through in "all registers" injection. Register corruption can hit right after an EDDI check or can overwrite RIP to jump straight to the printf (bypassing EDDI and CFCSS checks). Rare cases but they can occur.
-    \item timeouts and crashes are present in "all registers" injection, but are eliminated in "data-only" injection
-    \item ASPIS Data: EDDI correctly captured data inconsistencies (more common in "data-only registers" injection)
-    \item ASPIS CF: CFCSS correctly captured control flow inconsistencies (more common in "all registers" injection)
+    \item no SDCs and no timeouts in either campaign: the corruptions that would reach the output are detected by EDDI or CFCSS first.
+    \item crashes are still present in "all registers" injection, again all from rip, rsp and rbp, which ASPIS does not protect. They are absent in "data-only" injection.
+    \item ASPIS Data: EDDI correctly captured data inconsistencies in both campaigns.
+    \item ASPIS CF: CFCSS also captured flips in data registers (eax, rax) which affected branch conditions.
 \end{itemize}
 
 
@@ -609,13 +608,13 @@ int main() {
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
 FAULT INJECTION RESULTS
   Total injections          : 100
-  Masked                    : 51 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 49 
-  Timeouts (Infinite loop)  : 0 
-  Crashes (HW, Segfault)    : 0 
-  ASPIS Data (Detected)     : 0 
-  ASPIS CF (Detected)       : 0 
+  Masked                    : 69 
+  Latent                    : 0 
+  SDC                       : 30 
+  Timeouts                  : 0 
+  Crashes                   : 1 
+  ASPIS Data                : 0 
+  ASPIS CF                  : 0 
 \end{lstlisting}
 \end{minipage}
 \hfill
@@ -624,20 +623,26 @@ FAULT INJECTION RESULTS
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize, breaklines=false]
 FAULT INJECTION RESULTS
   Total injections          : 100
-  Masked                    : 55 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 0 
-  Timeouts (Infinite loop)  : 3 
-  Crashes (HW, Segfault)    : 1 
-  ASPIS Data (Detected)     : 41 
-  ASPIS CF (Detected)       : 0 
+  Masked                    : 62 
+  Latent                    : 0 
+  SDC                       : 0 
+  Timeouts                  : 0 
+  Crashes                   : 1 
+  ASPIS Data                : 36 
+  ASPIS CF                  : 1 
 \end{lstlisting}
 \end{minipage}
 
+
 \vspace{0.3cm}
 \textbf{Comment:}\\
-Injection to the baseline successfully causes SDCs, while the protected binary successfully spots the memory corruptions. Injecting in the stack did not cause control-flow faults (in this particular program).
-
+No variable is selected, so each injection flips one bit of a random byte in the stack frame of \texttt{main}.
+\begin{itemize}
+    \item baseline: a flip in an element of \texttt{arr} becomes an SDC only if it happens after the element is written and before it is added to \texttt{sum}. Flips outside this window, or in unused bytes of the frame, are masked.
+    \item the crash in the baseline is due to the corrupted index i, which makes \texttt{arr[i]} point outside the stack.
+    \item EDDI+CFCSS successfully prevented SDCs.
+    \item the ASPIS CF detection is a flip in the run-time signature of CFCSS: without optimizations the signature is kept in the stack frame of \texttt{main} and the next signature check fails.
+\end{itemize}
 
 \subsection{Global injection}
 
@@ -652,7 +657,7 @@ void do_work() {
     for (int i = 0; i < 50; i++) {
         A += 1;
     }
-    printf("Value of A: %d, B: %d, C: %d (Expected: 50, 100, 200)\\n", A, B, C);
+    printf("Value of A: %d, B: %d, C: %d (Expected: 50, 100, 200)\n", A, B, C);
     fflush(stdout);
 }
 
@@ -671,12 +676,12 @@ int main() {
 FAULT INJECTION RESULTS
   Total injections          : 100
   Masked                    : 0 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 100 
-  Timeouts (Infinite loop)  : 0 
-  Crashes (HW, Segfault)    : 0 
-  ASPIS Data (Detected)     : 0 
-  ASPIS CF (Detected)       : 0 
+  Latent                    : 0 
+  SDC                       : 100 
+  Timeouts                  : 0 
+  Crashes                   : 0 
+  ASPIS Data                : 0 
+  ASPIS CF                  : 0 
 \end{lstlisting}
 \end{minipage}
 \hfill
@@ -686,18 +691,19 @@ FAULT INJECTION RESULTS
 FAULT INJECTION RESULTS
   Total injections          : 100
   Masked                    : 0 
-  Latent (State mismatch)   : 0 
-  SDC (Silent Data Corrupt) : 0 
-  Timeouts (Infinite loop)  : 0 
-  Crashes (HW, Segfault)    : 0 
-  ASPIS Data (Detected)     : 100 
-  ASPIS CF (Detected)       : 0 
+  Latent                    : 0 
+  SDC                       : 0 
+  Timeouts                  : 0 
+  Crashes                   : 0 
+  ASPIS Data                : 100 
+  ASPIS CF                  : 0 
 \end{lstlisting}
 \end{minipage}
 
+
 \vspace{0.3cm}
 \textbf{Comment:}\\
-Global injection proved extremely precise, causing 100\% SDCs on the baseline binary. The EDDI protection layer managed to catch all of the injections. This type of injection did not affect control-flow.
+100\% SDCs on the baseline binary due to fact that all three globals are printed, so every flip reaches the output. EDDI keeps a copy of each global and compares the two, so it catches all the injections. This type of injection did not affect control-flow.
 
 
 \subsection{Overhead measurements}\label{sec:overhead}
@@ -746,22 +752,26 @@ int main() {
 }
 \end{lstlisting}
 
-Here the results, \remark{compared to a baseline execution, compiled without optimizations.}{the reference is the Oracle, then probably built with clang 18 instead of ASPIS's 21: re-measure}
+Each binary is run 100 times and the mean time is taken. The reference is the Oracle, the same program compiled with the \texttt{clang} of \texttt{llvm\_path} with \texttt{-O0 -g}. Here the results:
 
 \begin{lstlisting}[basicstyle=\ttfamily\small, breaklines=false]
 EDDI-CFCSS
-  Binary size    : +36.91%
-  Execution time : +193.71%
+  Binary size    : +36.13%
+  Execution time : +275.42%
 EDDI-only
-  Binary size    : +11.83%
-  Execution time : +98.82%
+  Binary size    : +11.19%
+  Execution time : +140.11%
 CFCSS-only
-  Binary size    : +4.37%
-  Execution time : +49.74%
+  Binary size    : +3.78%
+  Execution time : +73.92%
+ASPIS without protection
+  Binary size    : +2.33%
+  Execution time : +3.67%
 \end{lstlisting}
 
-The benchmark reveals the true cost of software-based fault tolerance. EDDI doubles the execution time ($\sim$99\% overhead) because it must duplicate every mathematical and memory operation. 
-CFCSS adds a moderate $\sim$50\% penalty due to the branching logic requiring signature verification at every loop iteration. 
-When both protections are combined, the overhead jumps to $\sim$194\%. This is greater than the sum of its parts, demonstrating that stacking compiler protections causes significant performance drops, likely due to CPU register exhaustion and memory bandwidth bottlenecks.
+The last row is the cost of the ASPIS pipeline alone: even without protection, ASPIS runs some LLVM passes and links its handlers, so a few percent of the overhead in the other rows does not come from the protection.
+EDDI more than doubles the execution time ($\sim$140\% overhead) because it duplicates every arithmetic and memory operation and adds a check before every store, branch and call.
+CFCSS adds $\sim$74\%, because it updates and checks a signature in every basic block, which in this program means at every loop iteration.
+When both protections are combined, the overhead jumps to $\sim$275\%, more than the sum of the two ($\sim$214\%); the binary grows by 36\%, against 15\% for the sum. Each check inserted by EDDI creates a new basic block, which CFCSS then instruments as well.
 
 \end{document}
