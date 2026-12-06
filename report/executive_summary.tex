@@ -470,7 +470,7 @@ The GDB scripts use the GDB Python API, and \texttt{ProgramRunner} accepts only 
 
 
 \section{Examples of fault injection}
-For each injection category (registers, memory, global), a baseline version of a C program and its protected counterpart (EDDI+CFCSS) are compared.
+For each injection category (registers, memory, global), a baseline version of a C program, compiled by ASPIS without protection (\texttt{none/none}), and its protected counterpart (EDDI+CFCSS) are compared.
 The target function is always \texttt{main} and no local/global variables were explicitly targeted.
 
 \subsection{Register injection}
@@ -574,7 +574,7 @@ The protection is behaving as expected:
     \item no SDCs and no timeouts in either campaign: the corruptions that would reach the output are detected by EDDI or CFCSS first.
     \item crashes are still present in "all registers" injection, again all from rip, rsp and rbp, which ASPIS does not protect. They are absent in "data-only" injection.
     \item ASPIS Data: EDDI correctly captured data inconsistencies in both campaigns.
-    \item ASPIS CF: CFCSS also captured flips in data registers (eax, rax) which affected branch conditions.
+    \item ASPIS CF: CFCSS also captured flips in data registers (eax, rax) which can change a branch condition or the run-time signature.
 \end{itemize}
 
 
@@ -639,7 +639,7 @@ FAULT INJECTION RESULTS
 No variable is selected, so each injection flips one bit of a random byte in the stack frame of \texttt{main}.
 \begin{itemize}
     \item baseline: a flip in an element of \texttt{arr} becomes an SDC only if it happens after the element is written and before it is added to \texttt{sum}. Flips outside this window, or in unused bytes of the frame, are masked.
-    \item the crash in the baseline is due to the corrupted index i, which makes \texttt{arr[i]} point outside the stack.
+    \item the crash in the baseline is due to the corrupted index \texttt{i}, which makes \texttt{arr[i]} point outside the stack.
     \item EDDI+CFCSS successfully prevented SDCs.
     \item the ASPIS CF detection is a flip in the run-time signature of CFCSS: without optimizations the signature is kept in the stack frame of \texttt{main} and the next signature check fails.
 \end{itemize}
@@ -703,7 +703,7 @@ FAULT INJECTION RESULTS
 
 \vspace{0.3cm}
 \textbf{Comment:}\\
-100\% SDCs on the baseline binary due to fact that all three globals are printed, so every flip reaches the output. EDDI keeps a copy of each global and compares the two, so it catches all the injections. This type of injection did not affect control-flow.
+100\% SDCs on the baseline binary: the flip always happens in \texttt{main} before \texttt{do\_work} prints the values, and all three globals are printed, so every flip reaches the output. EDDI keeps a copy of each global and compares the two, so it catches all the injections. This type of injection did not affect control-flow.
 
 
 \subsection{Overhead measurements}\label{sec:overhead}
