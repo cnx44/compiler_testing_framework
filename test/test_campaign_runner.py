@@ -443,6 +443,9 @@ class AspisRunnerTest(unittest.TestCase):
                 [f"-I{relative_headers}", "-include", header_name],
                 [f"-isystem{relative_headers}", "-include", header_name],
                 [f"-iquote{relative_headers}", f"-include{header_name}"],
+                ["-iquote", relative_headers, "-include", header_name],
+                ["-isystem", relative_headers, f"-include{header_name}"],
+                [f"-include{os.path.relpath(headers / header_name)}"],
             ):
                 with self.subTest(options=options):
                     flags = runner._compiler_flags_for_build_dir(options)
@@ -540,13 +543,17 @@ class AspisRunnerTest(unittest.TestCase):
 
     def test_compiler_paths_remain_relative_to_campaign_directory(self):
         runner = AspisRunner(Environment())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        header = Path(directory.name) / "config.h"
+        header.touch()
 
         flags = runner._compiler_flags_for_build_dir([
             "-Iinclude",
             "-L",
             "lib",
             "-include",
-            "config.h",
+            os.path.relpath(header),
             "--sysroot=sysroot",
             "-lm",
         ])
@@ -558,7 +565,7 @@ class AspisRunnerTest(unittest.TestCase):
                 "-L",
                 str(Path("lib").resolve()),
                 "-include",
-                str(Path("config.h").resolve()),
+                str(header.resolve()),
                 f"--sysroot={Path('sysroot').resolve()}",
                 "-lm",
             ],

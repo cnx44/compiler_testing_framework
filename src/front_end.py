@@ -50,6 +50,7 @@ ENTER_KEYS = (curses.KEY_ENTER, 10, 13)
 OUTCOME_LABELS = (
     ("masked", "Masked"),
     ("latent", "Latent (State mismatch)"),
+    ("unobservable", "Unobservable"),
     ("sdc", "SDC (Silent Data Corrupt)"),
     ("timeout", "Timeouts (Infinite loop)"),
     ("crash", "Crashes (HW, Segfault)"),
@@ -335,6 +336,10 @@ class AspisTui:
             result = results[selected]
             injections = result.get("injections", {})
             total = injections.get("total", 0)
+            requested = injections.get("requested", total)
+            without_variables = injections.get("without_variables", 0)
+            unobservable = injections.get("unobservable", 0)
+            no_variables = total > 0 and without_variables == total
 
             lines = [
                 f"CAMPAIGN: {name} - TEST: {result['name']} ({selected + 1}/{len(results)})",
@@ -358,10 +363,29 @@ class AspisTui:
                 "FAULT INJECTION RESULTS",
                 f"  Total injections          : {total}",
             ])
+            if "requested" in injections:
+                status = " (INCOMPLETE)" if requested > total else ""
+                lines.append(f"  Requested injections      : {requested}{status}")
+            if "failed_attempts" in injections:
+                lines.append(f"  Failed attempts            : {injections['failed_attempts']}")
+            if "without_variables" in injections:
+                lines.append(f"  Without variables          : {without_variables}")
+            if no_variables:
+                lines.append("  State coverage: absent (no configured variables)")
+            elif total and without_variables + unobservable == total:
+                lines.append("  State coverage: absent (no comparable states)")
+            elif without_variables or unobservable:
+                lines.append("  State coverage: partial")
+
             for key, label in OUTCOME_LABELS:
+                if key == "unobservable" and key not in injections:
+                    continue
+                if key == "latent" and no_variables:
+                    lines.append(f"  {label:26}: N/A")
+                    continue
                 count = injections.get(key, 0)
-                percent = f"{count / total * 100:.1f}%" if total else "0%"
-                lines.append(f"  {label:26}: {count:<5} ({percent})")
+                percent = f" ({count / total * 100:.1f}%)" if total else ""
+                lines.append(f"  {label:26}: {count:<5}{percent}")
 
             error_count = sum(line.startswith("ERROR:") for line in (log or []))
             if error_count:
@@ -771,7 +795,10 @@ class AspisTui:
                 if variables:
                     scope += f"({', '.join(variables)})"
             scopes.append(scope)
-        return self._ask_text(f"Confirm scope for {path.name} (optional array length: x:4)", ", ".join(scopes))
+        return self._ask_text(
+            f"Confirm scope for {path.name} (array length, e.g. x:4 or x:count)",
+            ", ".join(scopes),
+        )
 
     def _edit_injection(self, current: list[str]) -> list[str] | None:
         return self._choose_many(
@@ -1077,8 +1104,10 @@ def _validate_results(results) -> None:
         return value
 
     def number(value, label, count=False):
-        if (type(value) not in (int, float) or not math.isfinite(value)
-                or (count and (type(value) is not int or value < 0))):
+        if count:
+            if type(value) is not int or value < 0:
+                raise ValueError(f"Invalid number for {label}.")
+        elif type(value) not in (int, float) or not math.isfinite(value):
             raise ValueError(f"Invalid number for {label}.")
 
     def state(value, label):
@@ -1095,8 +1124,24 @@ def _validate_results(results) -> None:
         if not isinstance(result.get("name"), str) or not result["name"]:
             raise ValueError(f"{label} needs a name.")
         injections = mapping(result.get("injections", {}), f"{label}.injections")
-        for key in ("total", "masked", "latent", "sdc", "timeout", "crash", "aspis_data", "aspis_cf"):
+        for key in ("total", "requested", "failed_attempts", "without_variables"):
             number(injections.get(key, 0), f"{label}.{key}", count=True)
+        for key, _ in OUTCOME_LABELS:
+            number(injections.get(key, 0), f"{label}.{key}", count=True)
+        total = injections.get("total", 0)
+        if injections.get("requested", total) < total:
+            raise ValueError(f"{label}.requested must be at least total.")
+        if "unobservable" in injections:
+            outcomes = sum(injections.get(key, 0) for key, _ in OUTCOME_LABELS)
+            if outcomes > total:
+                raise ValueError(f"{label}.unobservable and other outcomes exceed total.")
+        if "without_variables" in injections:
+            distinct_counts = (
+                injections["without_variables"] + injections.get("latent", 0)
+                + injections.get("unobservable", 0)
+            )
+            if distinct_counts > total:
+                raise ValueError(f"{label}.without_variables, latent and unobservable exceed total.")
         for key in ("sdc_states", "latent_states"):
             states = injections.get(key, [])
             if not isinstance(states, list):

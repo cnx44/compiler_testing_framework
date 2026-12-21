@@ -94,18 +94,21 @@ class ProgramRunner(ABC):
         functions_to_check: list[str] | None = None,
         measure_overhead: bool = True,
         var_lengths: dict[str, str] | None = None,
+        *,
+        function_variables: dict[str, dict[str, str | None]] | None = None,
     ):
         if self._build_dir is None or not Path(self.exe).is_file():
             raise RuntimeError("The program must be compiled before it can be executed.")
         if measure_overhead and (type(measurement_repetitions) is not int or measurement_repetitions < 1):
             raise ValueError("measurement_repetitions must be a positive integer when measure_overhead is true.")
 
-        self.var_lengths = var_lengths or {}
         args = args or []
         repetitions = measurement_repetitions if measure_overhead else 1
 
+        baseline = {}
+        divergent_samples = {}
         execution_times = []
-        for _ in range(repetitions):
+        for sample in range(1, repetitions + 1):
             started_at = time.perf_counter()
             try:
                 run_result = subprocess.run(
@@ -120,6 +123,16 @@ class ProgramRunner(ABC):
                     f"Program execution timed out after {self.timeout_ms} ms."
                 ) from error
             execution_times.append(time.perf_counter() - started_at)
+
+            # Compare native output before stripping it for the public results.
+            for field in ("returncode", "stdout", "stderr"):
+                value = getattr(run_result, field)
+                expected = baseline.setdefault(field, value)
+                if value != expected:
+                    divergent_samples.setdefault(field, (sample, value))
+
+        self._native_baseline = baseline
+        self._native_divergences = divergent_samples
 
         mean = standard_deviation = standard_error = 0.0
         if measure_overhead:
@@ -143,8 +156,17 @@ class ProgramRunner(ABC):
         snapshots = {}
         variables = {}
         registers = {}
-        for function_name in dict.fromkeys(functions_to_check or ["main"]):
-            snapshot = self._debug_snapshot(args, variables_to_check, function_name)
+        functions = functions_to_check or function_variables or ["main"]
+        for function_name in dict.fromkeys(functions):
+            snapshot_variables = variables_to_check
+            self.var_lengths = var_lengths or {}
+            if function_variables is not None:
+                requested = function_variables.get(function_name, {})
+                snapshot_variables = list(requested)
+                self.var_lengths = {
+                    name: length for name, length in requested.items() if length is not None
+                }
+            snapshot = self._debug_snapshot(args, snapshot_variables, function_name)
             snapshots[function_name] = snapshot
             variables.update(snapshot["variables"])
             registers.update(snapshot["registers"])
@@ -167,6 +189,8 @@ class ProgramRunner(ABC):
         functions_to_check: list[str] | None = None,
         measure_overhead: bool = True,
         var_lengths: dict[str, str] | None = None,
+        *,
+        function_variables: dict[str, dict[str, str | None]] | None = None,
     ):
         try:
             self.compile(programs, compiler_flags)
@@ -177,6 +201,7 @@ class ProgramRunner(ABC):
                 functions_to_check,
                 measure_overhead=measure_overhead,
                 var_lengths=var_lengths,
+                function_variables=function_variables,
             )
         finally:
             self.cleanup()
@@ -260,8 +285,7 @@ class ProgramRunner(ABC):
         run_env["TARGET_SRC"] = str(self.src)
         run_env["TARGET_FUNC"] = target_function
         run_env["VARS_TO_CHECK"] = ",".join(variable_names)
-        if self.var_lengths:
-            run_env["VAR_LENGTHS"] = ",".join(f"{k}:{v}" for k, v in self.var_lengths.items())
+        run_env["VAR_LENGTHS"] = ",".join(f"{k}:{v}" for k, v in self.var_lengths.items())
 
         # -nx: a personal .gdbinit (e.g. pwndbg) changes the parsed output format.
         command = [
@@ -412,15 +436,25 @@ class AspisRunner(ProgramRunner):
                 path = next(remaining, None)
                 normalized.append(flag)
                 if path is not None:
-                    normalized.append(self._absolute_flag_path(path))
+                    normalized.append(self._build_flag_path(flag, path))
             elif flag.startswith("--sysroot="):
                 path = flag.split("=", 1)[1]
                 normalized.append(f"--sysroot={self._absolute_flag_path(path)}")
-            elif flag[:2] in ("-I", "-L") and len(flag) > 2:
-                normalized.append(flag[:2] + self._absolute_flag_path(flag[2:]))
             else:
-                normalized.append(flag)
+                for prefix in ("-I", "-L", "-iquote", "-isystem", "-include"):
+                    if flag.startswith(prefix) and not flag.startswith("-include-"):
+                        normalized.append(prefix + self._build_flag_path(prefix, flag[len(prefix):]))
+                        break
+                else:
+                    normalized.append(flag)
         return normalized
+
+    def _build_flag_path(self, flag: str, path: str) -> str:
+        # A forced include is looked up in the working directory first,
+        # then through the compiler's header search paths.
+        if flag == "-include" and not Path(path).is_file():
+            return path
+        return self._absolute_flag_path(path)
 
     def _absolute_flag_path(self, path: str | Path):
         flag_path = Path(path)
@@ -512,17 +546,13 @@ class CampaignRun:
         if all(Path(p).suffix.lower() == ".rs" for p in run.programs):
             raise ValueError("Configuration: Rust symbol selection is supported, but this runner requires a C/C++ compilation toolchain.")
 
-        functions_to_check = []
-        vars_to_check = []
-        var_lengths = {}
+        function_variables = {}
         for target in run.functions:
             if IDENTIFIER.fullmatch(target.name) is None:
                 raise ValueError(f"Invalid debugger function name: {target.name}")
-            functions_to_check.append(target.name)
+            requested = function_variables.setdefault(target.name, {})
             for variable in target.variables:
-                vars_to_check.append(variable.name)
-                if variable.length:
-                    var_lengths[variable.name] = str(variable.length)
+                requested[variable.name] = str(variable.length) if variable.length else None
 
         if not run.measure_overhead:
             measurement_repetitions = 1
@@ -531,18 +561,24 @@ class CampaignRun:
         else:
             measurement_repetitions = run.execution_repetitions
 
-        execute_args = (run_args, vars_to_check, measurement_repetitions, functions_to_check)
+        functions_to_check = list(function_variables)
+        vars_to_check = []
         execute_kwargs = {"measure_overhead": run.measure_overhead}
-        if var_lengths:
-            execute_kwargs["var_lengths"] = var_lengths
+        if len(functions_to_check) > 1:
+            execute_kwargs["function_variables"] = function_variables
+        elif functions_to_check:
+            requested = function_variables[functions_to_check[0]]
+            vars_to_check = list(requested)
+            var_lengths = {name: length for name, length in requested.items() if length is not None}
+            if var_lengths:
+                execute_kwargs["var_lengths"] = var_lengths
+        execute_args = (run_args, vars_to_check, measurement_repetitions, functions_to_check)
 
         oracle_key = (
             tuple(run.programs),
             tuple(run.compiler_flags),
             tuple(run_args),
-            tuple(vars_to_check),
-            tuple(var_lengths.items()),
-            tuple(functions_to_check),
+            tuple((name, tuple(requested.items())) for name, requested in function_variables.items()),
             run.measure_overhead,
             measurement_repetitions,
             run.timeout_ms,
@@ -552,7 +588,7 @@ class CampaignRun:
             run.control_flow_protection.name,
         )
 
-        _, oracle_results = self._build_and_execute(
+        oracle_runner, oracle_results = self._build_and_execute(
             "Oracle", oracle_cache, oracle_key, owned_runners, run, report,
             lambda: OracleRunner(self.environment, self.debugger, timeout_ms=run.timeout_ms),
             execute_args, execute_kwargs,
@@ -569,12 +605,39 @@ class CampaignRun:
             execute_args, execute_kwargs,
         )
 
+        if run.functions:
+            diagnostics = []
+            native_results = []
+            for label, runner, results in (
+                ("Oracle", oracle_runner, oracle_results),
+                ("ASPIS", aspis_runner, aspis_results),
+            ):
+                runner_state = vars(runner)
+                baseline = runner_state.get("_native_baseline", results)
+                native_results.append(baseline)
+                for field, (sample, actual) in runner_state.get("_native_divergences", {}).items():
+                    diagnostics.append(
+                        f"  {label} {field} differs between native repetitions 1 and {sample}: "
+                        f"{baseline[field]!r} != {actual!r}"
+                    )
+
+            oracle_native, aspis_native = native_results
+            for field in ("returncode", "stdout", "stderr"):
+                if oracle_native.get(field) != aspis_native.get(field):
+                    diagnostics.extend(self._field_comparison(field, oracle_native, aspis_native))
+
+            if diagnostics:
+                self.log.append(f"Baseline diagnostics [{run.name}]:")
+                self.log.extend(diagnostics)
+                raise RuntimeError(f"Native baseline mismatch [{run.name}]: fault injection skipped.")
+
         differences = (
             self._measurement_differences(oracle_results, aspis_results)
             if run.measure_overhead else {}
         )
 
         injections = []
+        requested = failed_attempts = 0
         for target_function in run.functions:
             injectors = BaseInjector.create_for_target(
                 run.injection,
@@ -586,10 +649,19 @@ class CampaignRun:
                 timeout_ms=run.timeout_ms,
             )
             for injector in injectors:
-                results = self._run_injector(injector, run, run_args, target_function, report)
+                requested += run.execution_repetitions
+                results, failures = self._run_injector(injector, run, run_args, target_function, report)
+                failed_attempts += failures
                 injections.extend((result, target_function) for result in results)
 
         report("Classifying results")
+        summary = self._classify_injections(injections, oracle_results, aspis_results)
+        summary.update(requested=requested, failed_attempts=failed_attempts)
+        if len(injections) < requested:
+            self.log.append(
+                f"ERROR: Injection campaign incomplete: [{run.name}] expected {requested}, "
+                f"got {len(injections)}. Failed attempts: {failed_attempts}."
+            )
         self.results.append(
             {
                 "name": run.name,
@@ -597,7 +669,7 @@ class CampaignRun:
                 "oracle": oracle_results,
                 "aspis": aspis_results,
                 "difference": differences,
-                "injections": self._classify_injections(injections, oracle_results),
+                "injections": summary,
             }
         )
 
@@ -605,7 +677,7 @@ class CampaignRun:
         atomic_write_text(self.summary_path, json.dumps(self.results, indent=2))
 
         self.log.extend(
-            self._comparison_lines(oracle_results, aspis_results, vars_to_check, run.measure_overhead)
+            self._comparison_lines(oracle_results, aspis_results, function_variables, run.measure_overhead)
         )
 
     def _build_and_execute(
@@ -633,8 +705,8 @@ class CampaignRun:
 
         def record(result, label):
             if result.event == TerminationEvent.INTERNAL_ERROR:
-                detail = (result.state.error or result.state.stderr
-                          or result.state.debugger_output[-500:])
+                detail = (result.state.debugger_output[-500:] or result.state.error
+                          or result.state.stderr)
                 raise RuntimeError(f"Debugger failed during injection: {detail}")
             results.append(result)
             self.log.append(f"{label}: {result}")
@@ -665,20 +737,19 @@ class CampaignRun:
                 failures.append(error)
             show_progress("Fault injection")
 
-        if len(results) != wanted:
-            details = str(failures[-1]) if failures else "unknown error"
-            raise RuntimeError(
-                "Injection campaign incomplete: "
-                f"expected {wanted}, got {len(results)}. "
-                f"Last error: {details}"
-            )
         if failures:
-            self.log.append(f"Recovered {len(failures)} transient injection error(s).")
-        return results
+            self.log.append(
+                f"Failed attempts for {target_function.name}: {len(failures)}. "
+                f"Last error: {failures[-1]}"
+            )
+        return results, len(failures)
 
-    def _classify_injections(self, injections, oracle_results: dict):
+    def _classify_injections(self, injections, oracle_results: dict, aspis_results=None):
         summary = {
             "total": len(injections),
+            "without_variables": sum(not function.variables for _, function in injections),
+            "unobservable": 0,
+            "unobservable_states": [],
             "masked": 0,
             "sdc": 0,
             "latent": 0,
@@ -711,24 +782,47 @@ class CampaignRun:
                 summary["sdc_states"].append({**asdict(state), "function": function.name})
                 continue
 
-            oracle_snapshot = oracle_results.get("snapshots", {}).get(
-                function.name, oracle_results
-            )
-            oracle_vars = oracle_snapshot.get("variables", {})
+            oracle_vars = self._snapshot_variables(oracle_results, function.name)
+            baseline = (self._snapshot_variables(aspis_results, function.name)
+                        if aspis_results is not None else oracle_vars)
             state_differs = False
+            unavailable = {}
             for variable in function.variables:
-                injected = str(state.variables.get(variable.name, ""))
-                expected = str(oracle_vars.get(variable.name, ""))
-                if self._values_differ(injected, expected):
+                name = variable.name
+                values = (oracle_vars.get(name), baseline.get(name), state.variables.get(name))
+                missing = [source for source, value in zip(("oracle", "aspis", "injected"), values)
+                           if not self._observable_value(value)]
+                if missing:
+                    unavailable[name] = "unreadable: " + ", ".join(missing)
+                    continue
+                expected, original, injected = map(str, values)
+                if self._values_differ(original, expected):
+                    # The discrepancy was already present before injection.
+                    unavailable[name] = "baseline mismatch"
+                elif self._values_differ(injected, expected):
                     state_differs = True
-                    break
 
-            if state_differs:
+            if unavailable:
+                summary["unobservable"] += 1
+                summary["unobservable_states"].append({
+                    "function": function.name, "reasons": unavailable,
+                })
+            elif state_differs:
                 summary["latent"] += 1
                 summary["latent_states"].append({**asdict(state), "function": function.name})
             else:
                 summary["masked"] += 1
         return summary
+
+    @staticmethod
+    def _observable_value(value):
+        if value is None:
+            return False
+        text = str(value).strip().lower()
+        return bool(text) and not any(marker in text for marker in (
+            "<error:", "<optimized out>", "<unavailable>", "<not available>",
+            "<cannot access memory", "<incomplete type>", "<missing>",
+        ))
 
     @staticmethod
     def _values_differ(injected: str, expected: str) -> bool:
@@ -755,22 +849,42 @@ class CampaignRun:
                 args[int(match.group(1))] = match.group(2)
         return [args[index] for index in sorted(args)]
 
-    def _comparison_lines(self, oracle_results: dict, aspis_results: dict, vars_to_check: list[str], measure_overhead: bool = True):
+    @staticmethod
+    def _snapshot_variables(results: dict, function: str | None):
+        snapshots = results.get("snapshots")
+        snapshot = results if function is None or snapshots is None else snapshots.get(function, {})
+        return snapshot.get("variables", {})
+
+    def _comparison_lines(
+        self, oracle_results: dict, aspis_results: dict,
+        vars_to_check: list[str] | dict[str, dict[str, str | None]],
+        measure_overhead: bool = True,
+    ):
         lines = ["Comparison:"]
         for field in ("returncode", "stdout", "stderr"):
             lines.extend(self._field_comparison(field, oracle_results, aspis_results))
         if measure_overhead:
             lines.extend(self._measurement_lines(oracle_results, aspis_results))
 
-        oracle_vars = oracle_results.get("variables", {})
-        aspis_vars = aspis_results.get("variables", {})
-        variable_names = vars_to_check or sorted(set(oracle_vars) | set(aspis_vars))
+        variables_by_function = (
+            vars_to_check if isinstance(vars_to_check, dict) and vars_to_check
+            else {None: vars_to_check}
+        )
+        qualify_names = len(variables_by_function) > 1
         lines.append("variables:")
-        for name in variable_names:
-            expected = oracle_vars.get(name, "<missing>")
-            actual = aspis_vars.get(name, "<missing>")
-            status = "OK" if expected == actual else "DIFF"
-            lines.append(f"  {status} {name}: oracle={expected} aspis={actual}")
+        for function, requested in variables_by_function.items():
+            oracle_vars = self._snapshot_variables(oracle_results, function)
+            aspis_vars = self._snapshot_variables(aspis_results, function)
+            variable_names = requested or sorted(set(oracle_vars) | set(aspis_vars))
+            for name in variable_names:
+                expected = oracle_vars.get(name, "<missing>")
+                actual = aspis_vars.get(name, "<missing>")
+                if expected != actual:
+                    status = "DIFF"
+                else:
+                    status = "OK" if self._observable_value(expected) else "UNOBSERVABLE"
+                label = f"{function}.{name}" if qualify_names else name
+                lines.append(f"  {status} {label}: oracle={expected} aspis={actual}")
         return lines
 
     def _measurement_differences(self, oracle_results: dict, aspis_results: dict):

@@ -236,7 +236,8 @@ di test.
 
 I percorsi relativi contenuti in flag come `-I`, `-L`, `-include`, `-iquote`,
 `-isystem` e `--sysroot` vengono normalizzati prima di eseguire ASPIS nella
-directory temporanea.
+directory temporanea. Se l'header indicato con `-include` non esiste nella
+directory di partenza, il compilatore lo cerca nei percorsi di inclusione.
 
 ### Snapshot al ritorno della funzione
 
@@ -251,6 +252,10 @@ richiesta, lo script:
    `@@REGISTERS@@`.
 
 Questo consente di leggere locali e argomenti prima che il frame venga distrutto.
+Ogni funzione usa le proprie variabili e lunghezze. Per esempio, con
+`functions: [f(buf:4), g(buf:8)]` il log distingue `f.buf` da `g.buf`.
+Dopo lo snapshot, l'injector riprende l'esecuzione per confrontare con l'Oracle
+anche l'output prodotto dal chiamante.
 Con `main` il punto osservato è quindi il ritorno di `main`. Se la funzione non 
 viene chiamata, è stata eliminata/inlined o non dispone di informazioni di debug 
 sufficienti, lo snapshot può fallire.
@@ -460,6 +465,7 @@ Esempi validi:
 ```text
 functions: [main]
 functions: [main(result), work(buffer:128, length), helper]
+functions: [work(buffer:length, length)]
 ```
 
 La lista ha tre effetti:
@@ -468,8 +474,11 @@ La lista ha tre effetti:
 - definisce lo scope in cui effettuare l'injection;
 - indica le variabili da confrontare e i possibili payload da colpire. Per la modalità `memory` verranno usate solo le variabili standard (es. `buffer`), mentre per la modalità `global` verranno usate solo le variabili precedute da `@` (es. `@counter`).
 
-`buffer:128` associa alla variabile una lunghezza di 128 elementi. Senza
-lunghezza, l'injector tenta di inferire la dimensione degli array statici; per un
+`buffer:128` associa alla variabile una lunghezza di 128 elementi.
+`buffer:length` legge la lunghezza dinamica dalla variabile `length` nello
+scope del debugger. Il suffisso accetta un intero decimale positivo senza zeri
+iniziali oppure un identificatore con sintassi C (`[A-Za-z_][A-Za-z0-9_]*`).
+Senza lunghezza, l'injector tenta di inferire la dimensione degli array statici; per un
 puntatore o uno scalare non inferibile usa un elemento. Se `functions: []` è
 esplicito, non vengono creati injector; l'esecuzione normale conserva comunque
 lo snapshot predefinito di `main`. Se per una data modalità di iniezione non viene fornita alcuna variabile compatibile, il framework ricadrà su una selezione casuale della variabile da corrompere.
