@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -44,6 +46,19 @@ class StubRunner(ProgramRunner):
 
 class ProgramRunnerTest(unittest.TestCase):
 
+    def test_invalid_recompile_discards_previous_executable(self):
+        runner = StubRunner()
+        self.addCleanup(runner.cleanup)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "main.c"
+            source.touch()
+            runner.compile([str(source)])
+            old_binary = Path(runner.exe)
+            with self.assertRaises(FileNotFoundError):
+                runner.compile([str(source.with_name("missing.c"))])
+            self.assertFalse(old_binary.exists())
+            with self.assertRaisesRegex(RuntimeError, "must be compiled"):
+                runner.execute()
 
     @patch("src.campaign_runner.subprocess.run")
     def test_disabled_measurement_runs_once_and_still_collects_state(self, process):
@@ -346,6 +361,21 @@ rax = 0x2
 
 
 class OracleRunnerTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("clang"), "requires clang")
+    def test_links_standard_library_for_mixed_c_and_cpp(self):
+        runner = OracleRunner(Environment())
+        self.addCleanup(runner.cleanup)
+        with tempfile.TemporaryDirectory() as directory:
+            c_source = Path(directory) / "helper.c"
+            c_source.write_text("int value(void) { int class = 42; return class; }\n")
+            cpp_source = Path(directory) / "main.cpp"
+            cpp_source.write_text(
+                '#include <iostream>\nextern "C" int value(void);\n'
+                'int main() { std::cout << value(); }\n'
+            )
+            runner.compile([str(c_source), str(cpp_source)])
+            self.assertEqual(subprocess.check_output([runner.exe], text=True), "42")
+
     def test_default_clang_is_taken_from_llvm_path(self):
         with tempfile.TemporaryDirectory() as llvm:
             (Path(llvm) / "clang").touch()
@@ -375,6 +405,7 @@ class OracleRunnerTest(unittest.TestCase):
                 "helper.cpp",
                 "-Wall",
                 "-lm",
+                "-lstdc++",
                 "-o",
                 "/tmp/output",
             ],
@@ -397,6 +428,43 @@ class OracleRunnerTest(unittest.TestCase):
 
 
 class AspisRunnerTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("clang"), "requires clang")
+    def test_forced_headers_use_include_search_paths_from_temporary_build(self):
+        runner = AspisRunner(Environment())
+        with tempfile.TemporaryDirectory() as directory:
+            headers = Path(directory) / "include"
+            headers.mkdir()
+            header_name = "campaign_fixture.h"
+            (headers / header_name).write_text("#define FIXTURE_VALUE 42\n")
+            source = Path(directory) / "main.c"
+            source.write_text("int main(void) { return FIXTURE_VALUE - 42; }\n")
+            relative_headers = os.path.relpath(headers)
+            for options in (
+                [f"-I{relative_headers}", "-include", header_name],
+                [f"-isystem{relative_headers}", "-include", header_name],
+                [f"-iquote{relative_headers}", f"-include{header_name}"],
+            ):
+                with self.subTest(options=options):
+                    flags = runner._compiler_flags_for_build_dir(options)
+                    result = subprocess.run(
+                        ["clang", "-fsyntax-only", *flags, str(source)],
+                        cwd=directory, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    @patch("src.campaign_runner.subprocess.run")
+    def test_relative_llvm_directory_is_resolved_before_changing_directory(self, run_process):
+        run_process.return_value = subprocess.CompletedProcess([], 0, "", "")
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "aspis.sh"
+            script.touch()
+            runner = AspisRunner(Environment(aspis_path=script, llvm_path=Path("tools/llvm")))
+            runner.exe = str(Path(directory) / "program")
+            runner._compile([Path("main.c")])
+
+        command = run_process.call_args.args[0]
+        self.assertEqual(command[command.index("--llvm-bin") + 1], str(Path("tools/llvm").resolve()))
+
     def test_mode_arguments_cover_every_supported_combination(self):
         environment = Environment()
         data_flags = {

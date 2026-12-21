@@ -39,8 +39,7 @@ def _test_to_lines(run: RunnerTest) -> str:
     if run.compiler_flags:
         lines.append(f"compiler_flags: [{', '.join(run.compiler_flags)}]")
     lines.append(f"injection: {injection_text(run.injection)}")
-    if run.functions:
-        lines.append(f"functions: [{', '.join(function_text(item) for item in run.functions)}]")
+    lines.append(f"functions: [{', '.join(function_text(item) for item in run.functions)}]")
     return "\n".join(lines)
 
 

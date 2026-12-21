@@ -200,6 +200,18 @@ control_flow_protection: cfcss
 """
             )
 
+    def test_rejects_quoted_paths_without_a_supported_source_extension(self):
+        for quoted_path in ('"notes with spaces.txt"', '""'):
+            with self.subTest(quoted_path=quoted_path), self.assertRaisesRegex(
+                ValueError, "source extension"
+            ):
+                self._parse(
+                    "name: invalid_path\n"
+                    f"programs: [main.c, {quoted_path}]\n"
+                    "data_protection: none\n"
+                    "control_flow_protection: none\n"
+                )
+
     def test_rejects_non_positive_execution_repetitions(self):
         with self.assertRaises(UnexpectedInput):
             self._parse(

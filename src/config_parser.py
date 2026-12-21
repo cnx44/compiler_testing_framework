@@ -207,6 +207,8 @@ def parse_runner_config(config_path: str | Path) -> Campaign:
 
 def _resolve_program_path(program: str, config_directory: Path) -> str:
     path = Path(program).expanduser()
+    if path.suffix.lower() not in {".c", ".cpp", ".rs"}:
+        raise ValueError(f"Unsupported source extension: {program!r} (expected .c, .cpp or .rs)")
     if not path.is_absolute():
         path = config_directory / path
     return str(path.resolve())

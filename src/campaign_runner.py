@@ -64,9 +64,9 @@ class ProgramRunner(ABC):
         programs: list[str],
         compiler_flags: list[str] | None = None,
     ):
+        self.cleanup()
         sources = self._source_files(programs)
         self.src = str(sources[0])
-        self.cleanup()
         self._build_dir = tempfile.TemporaryDirectory(prefix="program-run-")
         self.exe = str(Path(self._build_dir.name) / "program")
 
@@ -326,13 +326,19 @@ class OracleRunner(ProgramRunner):
         compiler = oracle_compiler(self.environment)
         if not compiler:
             raise RuntimeError("Environment.vanilla_compiler is not configured.")
+        flags = list(compiler_flags or [])
+        # The C driver compiles .cpp files but does not link their runtime.
+        # Clang maps -lstdc++ to the C++ library selected for its target.
+        explicit_runtime = {"-lstdc++", "-lc++", "-nostdlib", "-nostdlib++", "-nodefaultlibs"}
+        if any(source.suffix == ".cpp" for source in sources) and explicit_runtime.isdisjoint(flags):
+            flags.append("-lstdc++")
         compile_result = subprocess.run(
             [
                 compiler,
                 "-g",
                 "-O0",
                 *(str(source) for source in sources),
-                *(compiler_flags or []),
+                *flags,
                 "-o",
                 self.exe,
             ],
@@ -373,7 +379,8 @@ class AspisRunner(ProgramRunner):
             "--build-dir", str(build_dir),
         ]
         if self.environment.llvm_path:
-            command.extend(["--llvm-bin", self.environment.llvm_path])
+            llvm_bin = Path(self.environment.llvm_path).expanduser().resolve()
+            command.extend(["--llvm-bin", str(llvm_bin)])
         command.extend(self._aspis_mode_args())
         command.extend(self.environment.aspis_flags)
         command.extend(str(source.resolve()) for source in sources)

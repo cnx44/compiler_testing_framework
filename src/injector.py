@@ -215,10 +215,8 @@ class BaseInjector(ABC):
             raise RuntimeError("gdb is not installed.")
 
         run_env["ENTRY_FUNC"] = self.target_func
-        if self.var_lengths:
-            run_env["VAR_LENGTHS"] = self.var_lengths
-        if self.vars_to_check:
-            run_env["VARS_TO_CHECK"] = self.vars_to_check
+        run_env["VAR_LENGTHS"] = self.var_lengths
+        run_env["VARS_TO_CHECK"] = self.vars_to_check
 
         with tempfile.TemporaryDirectory(prefix="injection-") as directory:
             # The GDB scripts redirect the program's own stdout and stderr into
@@ -248,29 +246,28 @@ class BaseInjector(ABC):
 
             state = self._extract_state(stdout, stderr, inferior_out, inferior_err)
 
-        event = self._termination_event(
-            exit_code, stdout + stderr + state.stdout + state.stderr
-        )
+        event = self._termination_event(exit_code, stdout + "\n" + stderr, state)
         return ExecutionResult(event=event, state=state)
 
     @staticmethod
-    def _termination_event(exit_code: int, output: str) -> TerminationEvent:
+    def _termination_event(exit_code: int, debugger_output: str, state: ExecutionState) -> TerminationEvent:
         if exit_code == TIMEOUT_EXIT_CODE:
             return TerminationEvent.TIMEOUT
-        if any(marker in output for marker in DATA_CORRUPTION_MARKERS):
+        outputs = (debugger_output, state.stdout, state.stderr)
+        if any(marker in output for output in outputs for marker in DATA_CORRUPTION_MARKERS):
             return TerminationEvent.ASPIS_DATA
-        if any(marker in output for marker in CONTROL_FLOW_MARKERS):
+        if any(marker in output for output in outputs for marker in CONTROL_FLOW_MARKERS):
             return TerminationEvent.ASPIS_CF
-        if any(marker in output for marker in SIGNAL_MARKERS):
+        if any(marker in debugger_output for marker in SIGNAL_MARKERS):
             return TerminationEvent.CRASHED
-        if exit_code != 0 or "[FATAL]" in output or "Uncaught Exception" in output:
+        if exit_code != 0 or state.error or "[FATAL]" in debugger_output or "Uncaught Exception" in debugger_output:
             return TerminationEvent.INTERNAL_ERROR
         return TerminationEvent.RETURNED
 
     def _decode_timeout_output(self, output: str | bytes | None) -> str:
         if output is None:
             return ""
-        return output.decode() if isinstance(output, bytes) else output
+        return output.decode("utf-8", errors="replace") if isinstance(output, bytes) else output
 
     def _extract_state(
         self,
@@ -294,6 +291,8 @@ class BaseInjector(ABC):
             state.registers = debug_output.parse_registers(
                 self._section(stdout, "@@REGISTERS@@")
             )
+            if not state.registers:
+                raise ValueError("No registers in debugger snapshot.")
         except Exception as e:
             # The program crashed, or ASPIS stopped it, before the return statement.
             state.error = f"Failed to extract state (Crash or Guardrail): {str(e)}"

@@ -51,6 +51,15 @@ class TuiRegressionTests(unittest.TestCase):
         self.assertEqual(self.config.read_text(), original)
         self.assertEqual(message.call_args.args[0], "Cannot delete last test")
 
+    def test_edit_preserves_explicitly_empty_target_functions(self):
+        self.config.write_text(self.configuration().replace("main(@G)", ""))
+        with (patch.object(self.tui, "_file_picker", return_value=self.config),
+              patch.object(self.tui, "_configuration_form", side_effect=lambda draft, *a, **k: draft),
+              patch.object(self.tui, "_message") as message):
+            self.tui._edit_configuration()
+        self.assertEqual(message.call_args.args[0], "Configuration updated")
+        self.assertEqual(parse_runner_config(self.config).runs[0].functions, [])
+
     def test_delete_requires_confirmation(self):
         original = self.configuration() + self.configuration("two")
         for choice in (None, "Cancel", "Delete"):
@@ -123,6 +132,16 @@ class TuiRegressionTests(unittest.TestCase):
         self.assertEqual(self.text_input(["\x15", "é", "x", curses.KEY_LEFT, curses.KEY_DC, "\n"]), "é")
         with self.assertRaises(_QuitTui):
             self.text_input([":", "q"])
+
+    def test_manual_scope_can_clear_all_targets(self):
+        draft = ConfigurationDraft(programs=[str(self.source)])
+        self.tui.screen.get_wch.side_effect = ["\x15", "\n", "\x1b"]
+        with (patch.object(self.tui, "_choose", side_effect=[
+                  f"1. {self.source} · main", "Enter manually", "Done"]),
+              patch.object(self.tui, "_frame"), patch.object(self.tui, "_write"),
+              patch("src.front_end.curses.curs_set"), patch("src.front_end.curses.noecho")):
+            self.tui._scope_menu(draft)
+        self.assertEqual(draft.functions, {str(self.source): ""})
 
     def test_form_keeps_selected_actions_above_footer(self):
         for height in (18, 24, 30):

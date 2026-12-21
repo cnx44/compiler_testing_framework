@@ -5,11 +5,30 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 
 from src.injector import GlobalInjector, MemoryInjector
-from src.models import ExecutionState
+from src.models import TerminationEvent
 from src.env import Environment
 from src.campaign_runner import OracleRunner
 
 class TestDynamicInference(unittest.TestCase):
+    def test_output_after_target_returns_is_compared_with_full_oracle_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "main.c"
+            source.write_text(
+                '#include <stdio.h>\n'
+                'int unused_counter;\n'
+                'void work(void) {\n int n = 1;\n n++;\n}\n'
+                'int main(void) {\n work();\n puts("after work");\n return 0;\n}\n'
+            )
+            binary = Path(directory) / "program"
+            subprocess.run(["gcc", "-g", "-O0", source, "-o", binary], check=True)
+            expected = subprocess.check_output([binary], text=True).strip()
+            injector = GlobalInjector(Environment(), binary, source, "work", target_global="unused_counter")
+            with patch.object(injector, "profile_target", return_value={"MAX_STEPS": "1"}):
+                result = injector.run()
+            self.assertIs(result.event, TerminationEvent.RETURNED, result.state.debugger_output)
+            self.assertEqual(result.state.stdout, expected)
+            self.assertTrue(result.state.registers)
+
     def test_snapshot_of_one_line_main_keeps_registers(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "main.c"

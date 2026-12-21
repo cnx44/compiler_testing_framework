@@ -203,7 +203,7 @@ class FrontEndSupportTest(unittest.TestCase):
 
     def test_batch_draft_creates_one_run_per_source(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             sources = [root / "alpha.c", root / "beta.cpp"]
             for source in sources:
                 source.touch()
@@ -257,7 +257,7 @@ class FrontEndSupportTest(unittest.TestCase):
 
     def test_file_picker_s_selects_all_visible_source_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             sources = [root / "a.c", root / "b.cpp", root / "c.rs"]
             for source in sources:
                 source.touch()
@@ -319,7 +319,7 @@ class FrontEndSupportTest(unittest.TestCase):
 
     def test_link_files_together_keeps_one_program(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             sources = [root / "main.c", root / "helper.c"]
             for source in sources:
                 source.touch()
@@ -335,6 +335,13 @@ class FrontEndSupportTest(unittest.TestCase):
 
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0].programs, [str(path) for path in sources])
+
+    def test_linked_files_can_target_functions_in_only_one_source(self):
+        draft = ConfigurationDraft(
+            programs=["/sources/a.c", "/sources/b.c"],
+            functions={"/sources/a.c": "", "/sources/b.c": "helper"},
+        )
+        self.assertEqual(_campaign_from_draft(draft).runs[0].functions, [TargetFunction("helper")])
 
     def test_existing_run_round_trip_keeps_all_editable_fields(self):
         run = RunnerTest(
@@ -368,6 +375,17 @@ class FrontEndSupportTest(unittest.TestCase):
         self.assertTrue(any("Source file not found" in error for error in errors))
         self.assertTrue(any("Timeout" in error for error in errors))
         self.assertTrue(any("Execution repetitions" in error for error in errors))
+
+    def test_draft_validation_rejects_non_decimal_digits_in_number_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "main.c"
+            source.touch()
+            draft = ConfigurationDraft(programs=[str(source)], timeout="²",
+                                       repetitions="²", measurement_repetitions="²")
+            errors = _draft_errors(draft)
+        self.assertEqual([error.split(":")[0] for error in errors], [
+            "Timeout", "Execution repetitions", "Measurement repetitions",
+        ])
 
     def test_draft_serialization_quotes_sources_outside_config_directory(self):
         draft = ConfigurationDraft(programs=["/tmp/source files/main.c"])
@@ -453,6 +471,20 @@ class FrontEndSupportTest(unittest.TestCase):
         self.assertIn("--no-cleanup", preview)
         self.assertIn("<source.c>", preview)
 
+    def test_default_oracle_compiler_can_be_outside_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            llvm = root / "llvm"
+            llvm.mkdir()
+            for tool in ("clang", "opt", "llvm-link"):
+                (llvm / tool).touch(mode=0o755)
+            script = root / "aspis.sh"
+            script.touch(mode=0o755)
+            (root / "gdb").touch(mode=0o755)
+            environment = Environment(llvm_path=llvm, aspis_path=script)
+            with patch.dict("os.environ", {"PATH": str(root)}):
+                self.assertEqual(_toolchain_errors(environment), [])
+
     def test_main_loads_project_toolchain_configuration(self):
         saved = Environment(
             aspis_path="/opt/aspis.sh",
@@ -462,7 +494,7 @@ class FrontEndSupportTest(unittest.TestCase):
             aspis_flags=["--no-cleanup"],
         )
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             _save_toolchain(root / ".aspis-tui.json", saved)
             with (
                 patch("src.front_end.Path.cwd", return_value=root),

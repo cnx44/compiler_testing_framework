@@ -135,6 +135,37 @@ rax 0x4
         self.assertEqual(state.registers, {})
         self.assertIn("Snapshot marker", state.error)
 
+    def test_incomplete_debugger_snapshot_is_an_internal_error(self):
+        injector = self._injector(__file__)
+        for output in ("", "@@ARGS@@\n@@LOCALS@@\n@@REGISTERS@@\n"):
+            with self.subTest(output=output), patch.object(injector, "_debugger", return_value="gdb"), patch(
+                "src.injector.subprocess.run", return_value=subprocess.CompletedProcess([], 0, output, "")
+            ):
+                result = injector.run()
+                self.assertIs(result.event, TerminationEvent.INTERNAL_ERROR)
+                self.assertTrue(result.state.error)
+
+    def test_program_diagnostics_do_not_change_the_debugger_event(self):
+        injector = self._injector(__file__)
+        def run_debugger(*args, env, **kwargs):
+            Path(env["INFERIOR_ERR"]).write_text("[FATAL] Program received signal in simulation\n")
+            dump = "@@ARGS@@\n@@LOCALS@@\n@@REGISTERS@@\npc 0x10\n"
+            return subprocess.CompletedProcess([], 0, dump, "")
+        with patch.object(injector, "_debugger", return_value="gdb"), patch(
+            "src.injector.subprocess.run", side_effect=run_debugger
+        ):
+            self.assertIs(injector.run().event, TerminationEvent.RETURNED)
+
+    def test_timeout_preserves_partial_multibyte_output(self):
+        injector = self._injector(__file__)
+        timeout = subprocess.TimeoutExpired(["gdb"], 1, output=b"partial \xc3")
+        with patch.object(injector, "_debugger", return_value="gdb"), patch(
+            "src.injector.subprocess.run", side_effect=timeout
+        ):
+            result = injector.run()
+        self.assertIs(result.event, TerminationEvent.TIMEOUT)
+        self.assertEqual(result.state.debugger_output, "partial \ufffd")
+
     def test_section_requires_start_marker(self):
         with self.assertRaisesRegex(ValueError, "@@ARGS@@"):
             self._injector(__file__)._section("plain output", "@@ARGS@@")

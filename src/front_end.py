@@ -18,7 +18,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Iterable
 
-from src.campaign_runner import CampaignRun
+from src.campaign_runner import CampaignRun, oracle_compiler
 from src.config_builder import (
     campaign_to_text,
     control_mode_text,
@@ -42,6 +42,7 @@ CONTROL_MODES = ("cfcss", "rasm", "inter-rasm", "none")
 INJECTION_MODES = ("register", "memory", "global")
 SOURCE_SUFFIXES = {".c", ".cpp", ".rs"}
 WORD = re.compile(r"^[A-Za-z0-9_-]+$")
+POSITIVE_INTEGER = re.compile(r"[1-9][0-9]*")
 TOOLCHAIN_CONFIG = ".aspis-tui.json"
 DEFAULT_ASPIS_PATH = "/mnt/misto/projects/ASPIS/aspis.sh"
 DEFAULT_LLVM_PATH = "/home/cnx/llvm-21.1.8/build/bin"
@@ -732,7 +733,7 @@ class AspisTui:
             if mode == "Browse source symbols":
                 value = self._source_scope(Path(program), scopes[program])
             elif mode == "Enter manually":
-                value = self._ask_text("Scope: main(x, @G)", scopes[program])
+                value = self._ask_text("Scope: main(x, @G)", scopes[program], allow_empty=True)
             elif mode == "Reset to main":
                 value = "main"
             else:
@@ -1186,8 +1187,9 @@ def _toolchain_errors(environment: Environment) -> list[str]:
         if missing:
             errors.append(f"Missing LLVM binaries: {', '.join(missing)}")
 
-    if shutil.which(environment.vanilla_compiler) is None:
-        errors.append(f"Oracle compiler not found: {environment.vanilla_compiler}")
+    compiler = oracle_compiler(environment)
+    if shutil.which(compiler) is None:
+        errors.append(f"Oracle compiler not found: {compiler}")
     if shutil.which(environment.gdb_executable) is None:
         errors.append(f"Debugger not found: {environment.gdb_executable}")
     return errors
@@ -1240,9 +1242,9 @@ def _draft_errors(draft: ConfigurationDraft) -> list[str]:
         (draft.timeout, "Timeout"),
         (draft.repetitions, "Execution repetitions"),
     ):
-        if not value.isdigit() or int(value) < 1:
+        if not POSITIVE_INTEGER.fullmatch(value):
             errors.append(f"{label}: enter a positive integer.")
-    if draft.measurement_repetitions and (not draft.measurement_repetitions.isdigit() or int(draft.measurement_repetitions) < 1):
+    if draft.measurement_repetitions and not POSITIVE_INTEGER.fullmatch(draft.measurement_repetitions):
         errors.append("Measurement repetitions: enter a positive integer or leave empty.")
     return errors
 
@@ -1275,8 +1277,7 @@ def _configuration_text(
     if flags:
         lines.append(f"compiler_flags: [{flags}]")
     lines.append(f"injection: {injection}")
-    if functions:
-        lines.append(f"functions: [{functions}]")
+    lines.append(f"functions: [{functions}]")
     return "\n".join(lines) + "\n"
 
 
@@ -1300,7 +1301,7 @@ def _draft_text(draft: ConfigurationDraft) -> str:
             base_name = f"{draft.name}-{stem or index}"
         if isinstance(draft.functions, dict):
             scopes = [draft.functions.get(program, "main") for program in run_programs]
-            file_functions = ", ".join(dict.fromkeys(scopes))
+            file_functions = ", ".join(scope for scope in dict.fromkeys(scopes) if scope)
         else:
             file_functions = draft.functions
 
