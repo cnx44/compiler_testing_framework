@@ -90,6 +90,9 @@ class RunnerConfigTransformer(Transformer):
     def POSITIVE_INT(self, token):
         return int(token)
 
+    def C_IDENTIFIER(self, token):
+        return str(token)
+
     def program(self, items):
         return str(items[0])
 
@@ -137,8 +140,6 @@ class RunnerConfigTransformer(Transformer):
             items = items[1:]
         name = items[0]
         length = items[1] if len(items) > 1 else None
-        if isinstance(length, str) and length.isdigit():
-            length = int(length)
         return TargetVariable(name=name, length=length, is_global=is_global)
 
     def var_list(self, items):

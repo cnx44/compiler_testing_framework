@@ -147,6 +147,32 @@ functions: [main(@counter)]
         self.assertTrue(campaign.runs[0].functions[0].variables[0].is_global)
         self.assertEqual(campaign.runs[0].functions[0].variables[0].name, "counter")
 
+    def test_parses_dynamic_variable_lengths(self):
+        campaign = self._parse(
+            """name: dynamic_lengths
+programs: [main.c]
+data_protection: none
+control_flow_protection: none
+functions: [main(buffer:count, values:_length2)]
+"""
+        )
+
+        self.assertEqual(
+            campaign.runs[0].functions[0].variables,
+            [TargetVariable("buffer", "count"), TargetVariable("values", "_length2")],
+        )
+
+    def test_rejects_invalid_variable_lengths(self):
+        for length in ("0", "-1", "12count", "item-count", "count + 1"):
+            with self.subTest(length=length), self.assertRaises(UnexpectedInput):
+                self._parse(
+                    "name: invalid_length\n"
+                    "programs: [main.c]\n"
+                    "data_protection: none\n"
+                    "control_flow_protection: none\n"
+                    f"functions: [main(buffer:{length})]\n"
+                )
+
     def test_resolves_program_paths_relative_to_configuration_file(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

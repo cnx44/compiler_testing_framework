@@ -18,7 +18,7 @@ functions: FUNCTIONS_K "[" function_list? "]" NL
 function_list: function_def ("," function_def)*
 function_def: WORD ("(" var_list ")")?
 var_list: var_def ("," var_def)*
-var_def: GLOBAL_MARKER? WORD (":" (POSITIVE_INT | WORD))?
+var_def: GLOBAL_MARKER? WORD (":" (POSITIVE_INT | C_IDENTIFIER))?
 
 programs: program ("," program)*
 program: PROGRAM_PATH | ESCAPED_STRING
@@ -45,6 +45,7 @@ DATA_PROTECTION: "eddi" | "seddi" | "fdsc" | "none"
 CONTROL_FLOW:	 "cfcss" | "rasm" | "inter-rasm" | "none"
 PROGRAM_PATH: /[^\s,\[\]"]+\.(?:cpp|c|rs)/
 POSITIVE_INT: /[1-9][0-9]*/
+C_IDENTIFIER: /[A-Za-z_][A-Za-z0-9_]*/
 COMPILER_FLAG: /[^\s,\[\]]+/
 
 WORD: /[A-Za-z0-9_-]+/

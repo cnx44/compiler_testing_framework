@@ -4,121 +4,102 @@ import os
 import sys
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from gdb_utils import continue_and_dump_state, start_at_function, get_arch_config, redirect_inferior_output
+from gdb_utils import continue_and_dump_state, start_at_function, redirect_inferior_output
 
 gdb.execute("set pagination off")
 gdb.execute("set confirm off")
 gdb.execute("set verbose off")
 
+
+def resolve_memory_target(payload_ptr, length_var, inferior):
+    print(f"[DIAG] Evaluating base pointer: {payload_ptr}")
+    value = gdb.parse_and_eval(payload_ptr)
+    value_type = value.type.strip_typedefs()
+    is_pointer = value_type.code == gdb.TYPE_CODE_PTR
+    is_array = value_type.code == gdb.TYPE_CODE_ARRAY
+    address = value if is_pointer else value.address
+    if address is None:
+        raise ValueError(f"'{payload_ptr}' has no memory address.")
+    base_addr = int(address)
+    if base_addr <= 0:
+        raise ValueError(f"'{payload_ptr}' has an invalid memory address: {hex(base_addr)}.")
+    print(f"[DIAG] Base address found: {hex(base_addr)}")
+
+    element_type = value_type.target() if is_pointer or is_array else value_type
+    element_size = int(element_type.sizeof)
+    if element_size <= 0:
+        raise ValueError(f"'{payload_ptr}' has a nonpositive element size: {element_size}.")
+
+    known_elements = None
+    if is_array:
+        known_elements = int(value_type.sizeof) // element_size
+    elif not is_pointer:
+        known_elements = 1
+
+    if length_var:
+        print(f"[DIAG] Evaluating length variable: {length_var}")
+        max_elements = int(gdb.parse_and_eval(length_var))
+        if max_elements > 1_000_000:
+            raise ValueError(f"'{length_var}' exceeds the maximum length of 1000000 elements.")
+    elif is_array:
+        max_elements = known_elements
+        print(f"[DIAG] Inferred static array length: {max_elements} elements")
+    else:
+        max_elements = 1
+        print("[DIAG] No length_var provided and not a static array. Defaulting to 1 element.")
+
+    if max_elements <= 0:
+        raise ValueError(f"'{payload_ptr}' has a nonpositive length: {max_elements}.")
+    if known_elements is not None and max_elements > known_elements:
+        raise ValueError(f"'{payload_ptr}' has {known_elements} elements, but {max_elements} were requested.")
+    print(f"[DIAG] Payload length: {max_elements} elements")
+
+    payload_byte_size = max_elements * element_size
+    print(f"[DIAG] Total payload size: {payload_byte_size} bytes")
+    address_limit = 1 << (8 * int(address.type.sizeof))
+    if base_addr + payload_byte_size > address_limit:
+        raise ValueError(f"'{payload_ptr}' extends past the target address space.")
+
+    inferior.read_memory(base_addr, 1)
+    offset = random.randrange(payload_byte_size)
+    target_address = base_addr + offset
+    print(f"[DIAG] Successfully calculated target: {hex(target_address)}")
+    return target_address, f"Config Bounds ({payload_ptr} + {offset})"
+
+
 def inject_diagnostic_memory():
     target_func = os.environ.get("TARGET_FUNC")
     max_steps_env = os.environ.get("MAX_STEPS")
     data_only_mode = os.environ.get("DATA_ONLY_MODE", "0")
-    
     payload_ptr = os.environ.get("PAYLOAD_PTR", "")
     length_var = os.environ.get("LENGTH_VAR", "")
 
     if not target_func or not max_steps_env:
         raise RuntimeError("Missing TARGET_FUNC or MAX_STEPS.")
+    if length_var and not payload_ptr:
+        raise ValueError("LENGTH_VAR requires PAYLOAD_PTR.")
 
     max_steps = int(max_steps_env)
-    data_type_size = 4
-
     out_file = os.environ.get("INFERIOR_OUT", ".inferior_out.txt")
     redirect_inferior_output(out_file)
     start_at_function(target_func)
 
-    target_address = None
-    strategy_used = "UNKNOWN"
-
     print(f"\n--- Diagnostic Injection Start (Data Mode: {data_only_mode}) ---")
-
-    if data_only_mode == "1" and payload_ptr:
-        try: # Outer Try Block to catch any extraction errors
-            type_code = None
-            try:
-                print(f"[DIAG] Evaluating base pointer: {payload_ptr}")
-                ptr_val = gdb.parse_and_eval(payload_ptr)
-                type_code = ptr_val.type.strip_typedefs().code
-                
-                if type_code in (gdb.TYPE_CODE_PTR, gdb.TYPE_CODE_ARRAY):
-                    data_type_size = int(ptr_val.type.strip_typedefs().target().sizeof)
-                else:
-                    data_type_size = int(ptr_val.type.sizeof)
-                    
-                if type_code == gdb.TYPE_CODE_PTR:
-                    base_addr = int(ptr_val)
-                else:
-                    if ptr_val.address is None:
-                        raise ValueError(f"'{payload_ptr}' has no memory address (likely in a register).")
-                    base_addr = int(ptr_val.address)
-                    
-                try:
-                    gdb.selected_inferior().read_memory(base_addr, 1)
-                except gdb.MemoryError:
-                    raise ValueError("DWARF pointer points to unmapped/garbage memory.")
-                    
-            except Exception as e:
-                arch_config = get_arch_config()
-                arg1_reg = arch_config["arg1_reg"]
-                print(f"[DIAG] DWARF corrupted ({e}). Reading Arg 1 directly from ${arg1_reg} register.")
-                base_addr = int(gdb.parse_and_eval(f"(unsigned long long)${arg1_reg}"))
-                
-            print(f"[DIAG] Base address found: {hex(base_addr)}")
-            
-            max_elements = 1
-            if length_var:
-                try:
-                    print(f"[DIAG] Evaluating length variable: {length_var}")
-                    max_elements = int(gdb.parse_and_eval(length_var))
-                    
-                    # DWARF corruption check for length (EDDI pack overflow)
-                    if max_elements > 1000000 or max_elements < 0:
-                        raise ValueError("Corrupted DWARF length detected.")
-                except Exception as e:
-                    arch_config = get_arch_config()
-                    arg3_reg = arch_config["arg3_reg"]
-                    print(f"[DIAG] DWARF corrupted ({e}). Reading Arg 3 directly from ${arg3_reg} register.")
-                    max_elements = int(gdb.parse_and_eval(f"(unsigned long long)${arg3_reg}"))
-            else:
-                try:
-                    if type_code == gdb.TYPE_CODE_ARRAY:
-                        max_elements = int(ptr_val.type.sizeof / data_type_size)
-                        print(f"[DIAG] Inferred static array length: {max_elements} elements")
-                    else:
-                        print("[DIAG] No length_var provided and not a static array. Defaulting to 1 element.")
-                        max_elements = 1
-                except Exception:
-                    print("[DIAG] Failed to infer length. Defaulting to 1 element.")
-                    max_elements = 1
-                    
-            print(f"[DIAG] Payload length: {max_elements} elements")
-            
-            payload_byte_size = max_elements * data_type_size
-            print(f"[DIAG] Total payload size: {payload_byte_size} bytes")
-
-            if base_addr > 0x1000 and payload_byte_size > 0:
-                # Any byte of the payload, so that variables smaller than a
-                # word (char arrays, short) are injected too.
-                offset = random.randrange(payload_byte_size)
-                target_address = base_addr + offset
-                strategy_used = f"Config Bounds ({payload_ptr} + {offset})"
-                print(f"[DIAG] Successfully calculated target: {hex(target_address)}")
-            else:
-                print("[DIAG] Invalid pointer or payload size.")
-        except Exception as e:
-            print(f"[DIAG] Exception during dynamic bound extraction: {e}")
-
     steps = random.randint(1, max_steps)
     print(f"[DIAG] Stepping forward {steps} instructions...")
     gdb.execute(f"nexti {steps}", to_string=True)
 
-    if target_address is None:
+    inferior = gdb.selected_inferior()
+    if payload_ptr:
+        if gdb.newest_frame().name() != target_func:
+            raise ValueError(f"Execution left '{target_func}' before resolving '{payload_ptr}'.")
+        target_address, strategy_used = resolve_memory_target(payload_ptr, length_var, inferior)
+    else:
         try:
             rsp_val = int(gdb.parse_and_eval("(unsigned long long)$sp"))
             rbp_val = int(gdb.parse_and_eval("(unsigned long long)$fp"))
             print(f"[DIAG] Fallback triggered. Stack bounds: SP={hex(rsp_val)}, FP={hex(rbp_val)}")
-            
+
             if rbp_val > rsp_val + 8:
                 target_address = rsp_val + random.randrange(rbp_val - rsp_val)
                 strategy_used = "Safe Stack Bounds"
@@ -131,7 +112,6 @@ def inject_diagnostic_memory():
     print(f"[DIAG] Final Injection Target: {hex(target_address)} (Strategy: {strategy_used})")
 
     # Reading a single byte never goes past the end of the payload.
-    inferior = gdb.selected_inferior()
     mem_bytes = bytearray(inferior.read_memory(target_address, 1))
     bit_to_flip = random.randrange(8)
     mem_bytes[0] ^= 1 << bit_to_flip

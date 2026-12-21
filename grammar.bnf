@@ -20,7 +20,8 @@
 <FUNCTIONS> ::= <FUNCTION_DEF> ("," <FUNCTION_DEF>)*;
 <FUNCTION_DEF> ::= <WORD> ["(" <VAR_LIST> ")"];
 <VAR_LIST> ::= <VAR_DEF> ("," <VAR_DEF>)*;
-<VAR_DEF> ::= ["@"] <WORD> [":" <POSITIVE_INT>];
+<VAR_DEF> ::= ["@"] <WORD> [":" (<POSITIVE_INT> | <C_IDENTIFIER>)];
+<C_IDENTIFIER> ::= (<LETTER> | "_") (<LETTER> | <NUMBER> | "_")*;
 
 <PROGRAM>	::= <PROGRAM_PATH> | <ESCAPED_STRING>;
 <PROGRAM_PATH> ::= unquoted path ending in ".c", ".cpp" or ".rs", excluding whitespace, commas, brackets and quotes;
