@@ -135,6 +135,16 @@ rax 0x4
         self.assertEqual(state.registers, {})
         self.assertIn("Snapshot marker", state.error)
 
+    def test_extract_state_excludes_debugger_messages_after_registers(self):
+        output = ("@@ARGS@@\n@@LOCALS@@\n@@REGISTERS@@\nrax 0x4\n"
+                  "@@END_REGISTERS@@\n[Inferior 1 exited normally]\n")
+        state = self._injector(__file__)._extract_state(
+            output, "", Path("/missing/inferior-output")
+        )
+
+        self.assertEqual(state.registers, {"rax": "0x4"})
+        self.assertIn("[Inferior 1 exited normally]", state.debugger_output)
+
     def test_incomplete_debugger_snapshot_is_an_internal_error(self):
         injector = self._injector(__file__)
         for output in ("", "@@ARGS@@\n@@LOCALS@@\n@@REGISTERS@@\n"):

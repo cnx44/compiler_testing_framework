@@ -33,6 +33,7 @@ def run_to_function(entry_func="main"):
 
 
 def continue_to_function_return(entry_func="main"):
+    """Return whether execution stopped at the function's return point."""
     return_line = get_end_line(entry_func)
     if return_line == -1:
         raise RuntimeError(f"Could not determine return line for '{entry_func}'.")
@@ -48,19 +49,20 @@ def continue_to_function_return(entry_func="main"):
             if re.match(r"^(?:ret\w*\b|bx\s+lr\b)", assembly):
                 returns.append(instruction["addr"])
         if frame.pc() in returns:
-            return
+            return True
         if not returns:
             raise RuntimeError(f"Could not locate a return instruction for '{entry_func}'.")
         breakpoints = [gdb.Breakpoint(f"*{address:#x}") for address in returns]
         try:
             gdb.execute("continue")
+            return any(breakpoint.hit_count for breakpoint in breakpoints)
         finally:
             for breakpoint in breakpoints:
                 breakpoint.delete()
-        return
     breakpoint = gdb.Breakpoint(str(return_line))
     try:
         gdb.execute("continue")
+        return breakpoint.hit_count > 0
     finally:
         breakpoint.delete()
 
@@ -119,16 +121,12 @@ def continue_and_dump_state():
     vars_to_check_str = os.environ.get("VARS_TO_CHECK", "")
     vars_to_check = [v.strip() for v in vars_to_check_str.split(",") if v.strip()]
 
+    reached_return = False
     try:
-        continue_to_function_return(entry_func)
+        reached_return = continue_to_function_return(entry_func)
     except gdb.error as e:
         # The injector recognizes this prefix as a crash.
         print(f"Program received signal: {e}")
-
-    try:
-        gdb.execute('call (int)fflush(0)')
-    except gdb.error:
-        pass
 
     try:
         gdb.execute('printf "@@ARGS@@\\n"')
@@ -140,9 +138,15 @@ def continue_and_dump_state():
         dump_requested_variables(vars_to_check)
 
         gdb.execute('printf "@@REGISTERS@@\\n"')
-        gdb.execute("info registers")
+        try:
+            gdb.execute("info registers")
+        finally:
+            gdb.execute('printf "@@END_REGISTERS@@\\n"')
     except gdb.error:
         pass
+
+    if reached_return:
+        gdb.execute("continue")
 
 
 def get_arch_config():

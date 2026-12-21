@@ -289,7 +289,7 @@ class BaseInjector(ABC):
                 **self._parse_debug_variables(stdout, "@@LOCALS@@", "@@REGISTERS@@"),
             }
             state.registers = debug_output.parse_registers(
-                self._section(stdout, "@@REGISTERS@@")
+                self._section(stdout, "@@REGISTERS@@", "@@END_REGISTERS@@")
             )
             if not state.registers:
                 raise ValueError("No registers in debugger snapshot.")
