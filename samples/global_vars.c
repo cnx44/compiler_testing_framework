@@ -8,7 +8,7 @@ void do_work() {
     for (int i = 0; i < 50; i++) {
         A += 1;
     }
-    printf("Value of A: %d, B: %d, C: %d (Expected: 50, 100, 200)\\n", A, B, C);
+    printf("Value of A: %d, B: %d, C: %d (Expected: 50, 100, 200)\n", A, B, C);
     fflush(stdout);
 }
 
