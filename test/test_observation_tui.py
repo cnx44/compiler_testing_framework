@@ -46,28 +46,47 @@ class ObservationTuiTest(unittest.TestCase):
         self.assertIn("Requested injections : 5 (INCOMPLETE)", summary)
         self.assertIn("Failed attempts : 6", summary)
         self.assertIn("Without variables : 1", summary)
-        self.assertIn("State coverage: partial", summary)
+        self.assertIn("State coverage : partial", summary)
         for label in ("Masked", "Latent (State mismatch)", "Unobservable"):
             self.assertIn(f"{label} : 1 (25.0%)", summary)
+
+    def test_summary_columns_are_aligned(self):
+        tui = AspisTui(Environment())
+        results = [{"name": "example", "timeout_ms": 8000, "injections": {
+            "total": 100, "requested": 120, "failed_attempts": 6,
+            "without_variables": 1, "unobservable": 1, "masked": 90, "sdc": 9,
+        }}]
+        with (
+            patch.object(tui, "_frame"),
+            patch.object(tui, "_write") as write,
+            patch.object(tui, "_width", return_value=100),
+            patch.object(tui, "_height", return_value=40),
+            patch.object(tui, "_key", return_value=27),
+        ):
+            tui._campaign_summary("results.json", results)
+        rows = [call.args[2] for call in write.call_args_list
+                if call.args[2].startswith("  ")]
+        self.assertEqual({row.index(":") for row in rows}, {28})
+        self.assertEqual(len({len(row) for row in rows if row.endswith("%)")}), 1)
 
     def test_latent_unavailable_when_all_injections_lack_variables(self):
         summary = self.summary({
             "total": 2, "without_variables": 2, "masked": 1, "crash": 1,
         })
-        self.assertIn("State coverage: absent", summary)
+        self.assertIn("State coverage : absent", summary)
         self.assertIn("Latent (State mismatch) : N/A", summary)
         self.assertIn("Crashes (HW, Segfault) : 1 (50.0%)", summary)
 
     def test_all_unreadable_states_mean_absent_coverage(self):
         summary = self.summary({"total": 2, "unobservable": 2})
-        self.assertIn("State coverage: absent", summary)
+        self.assertIn("State coverage : absent", summary)
         self.assertIn("Unobservable : 2 (100.0%)", summary)
 
     def test_missing_and_unreadable_states_together_mean_absent_coverage(self):
         summary = self.summary({
             "total": 2, "without_variables": 1, "unobservable": 1, "masked": 1,
         })
-        self.assertIn("State coverage: absent", summary)
+        self.assertIn("State coverage : absent", summary)
 
     def test_incomplete_empty_sample_has_no_percentages(self):
         summary = self.summary({
@@ -76,14 +95,14 @@ class ObservationTuiTest(unittest.TestCase):
         })
         self.assertIn("Requested injections : 2 (INCOMPLETE)", summary)
         self.assertNotIn("%", summary)
-        self.assertNotIn("State coverage:", summary)
+        self.assertNotIn("State coverage :", summary)
 
     def test_legacy_json_keeps_outcome_breakdown(self):
         summary = self.summary({"total": 2, "masked": 1, "latent": 1})
         self.assertIn("Masked : 1 (50.0%)", summary)
         self.assertIn("Latent (State mismatch) : 1 (50.0%)", summary)
         self.assertNotIn("Unobservable", summary)
-        self.assertNotIn("State coverage:", summary)
+        self.assertNotIn("State coverage :", summary)
 
     def test_optional_counts_require_nonnegative_integers(self):
         for key in ("requested", "failed_attempts", "without_variables", "unobservable"):

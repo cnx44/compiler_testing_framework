@@ -345,7 +345,7 @@ class AspisTui:
                 f"CAMPAIGN: {name} - TEST: {result['name']} ({selected + 1}/{len(results)})",
                 "",
                 "CONFIGURATION & OVERHEAD",
-                f"  Per-process timeout       : {result.get('timeout_ms', 'n/a')} ms",
+                _result_row("Per-process timeout", f"{result.get('timeout_ms', 'n/a')} ms"),
             ]
 
             diff = result.get("difference", {})
@@ -356,36 +356,38 @@ class AspisTui:
                 delta = diff.get(measure, {})
                 percent = delta.get("percent")
                 percent_str = "n/a" if percent is None else f"{percent:+.2f}%"
-                lines.append(f"  {label:25}: {percent_str}")
+                lines.append(_result_row(label, percent_str))
 
             lines.extend([
                 "",
                 "FAULT INJECTION RESULTS",
-                f"  Total injections          : {total}",
+                _result_row("Total injections", total),
             ])
             if "requested" in injections:
                 status = " (INCOMPLETE)" if requested > total else ""
-                lines.append(f"  Requested injections      : {requested}{status}")
+                lines.append(_result_row("Requested injections", f"{requested}{status}"))
             if "failed_attempts" in injections:
-                lines.append(f"  Failed attempts            : {injections['failed_attempts']}")
+                lines.append(_result_row("Failed attempts", injections["failed_attempts"]))
             if "without_variables" in injections:
-                lines.append(f"  Without variables          : {without_variables}")
+                lines.append(_result_row("Without variables", without_variables))
             if no_variables:
-                lines.append("  State coverage: absent (no configured variables)")
+                lines.append(_result_row("State coverage", "absent (no configured variables)"))
             elif total and without_variables + unobservable == total:
-                lines.append("  State coverage: absent (no comparable states)")
+                lines.append(_result_row("State coverage", "absent (no comparable states)"))
             elif without_variables or unobservable:
-                lines.append("  State coverage: partial")
+                lines.append(_result_row("State coverage", "partial"))
 
+            count_width = len(str(total))
             for key, label in OUTCOME_LABELS:
                 if key == "unobservable" and key not in injections:
                     continue
                 if key == "latent" and no_variables:
-                    lines.append(f"  {label:26}: N/A")
+                    lines.append(_result_row(label, "N/A"))
                     continue
                 count = injections.get(key, 0)
-                percent = f" ({count / total * 100:.1f}%)" if total else ""
-                lines.append(f"  {label:26}: {count:<5}{percent}")
+                percent = f"({count / total * 100:.1f}%)" if total else ""
+                value = f"{count:>{count_width}} {percent:>8}".rstrip()
+                lines.append(_result_row(label, value))
 
             error_count = sum(line.startswith("ERROR:") for line in (log or []))
             if error_count:
@@ -460,12 +462,16 @@ class AspisTui:
             oracle_vars = oracle_snapshot.get("variables", {})
             aspis_vars = state.get("variables", {})
             var_lines = []
-            for variable_name in sorted(set(oracle_vars) | set(aspis_vars)):
-                if oracle_vars.get(variable_name) == aspis_vars.get(variable_name):
-                    continue
+            different = [
+                variable_name
+                for variable_name in sorted(set(oracle_vars) | set(aspis_vars))
+                if oracle_vars.get(variable_name) != aspis_vars.get(variable_name)
+            ]
+            name_width = max(map(len, different), default=0)
+            for variable_name in different:
                 expected = oracle_vars.get(variable_name, "<missing>")
                 actual = aspis_vars.get(variable_name, "<missing>")
-                var_lines.append(f"  {variable_name}: ORACLE={expected} ASPIS={actual}")
+                var_lines.append(f"  {variable_name:<{name_width}}: ORACLE={expected} ASPIS={actual}")
             if var_lines:
                 lines.append("--- VARIABLES ---")
                 lines.extend(var_lines)
@@ -1415,6 +1421,10 @@ def _parse_config_text(text: str) -> Campaign:
         return parse_runner_config(path)
     finally:
         path.unlink(missing_ok=True)
+
+
+def _result_row(label: str, value: object) -> str:
+    return f"  {label:<26}: {value}"
 
 
 def _wrapped_lines(lines: Iterable[str], width: int) -> list[str]:
